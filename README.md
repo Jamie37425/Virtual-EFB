@@ -25,9 +25,14 @@ Virtual EFB runs as a **standalone, full-screen Android tablet application** pai
 
 ### 📋 Interactive Checklists & Local Wi-Fi Sync
 * **Built-in PDF Viewer**: Render multi-page aircraft procedures and checklists with night-mode inverted reading and auto-fit scaling.
-* **Two-Way Local Wi-Fi Sync**: Drop `.pdf` checklists directly into the PC's `checklists/` folder and `Virtual-EFB.exe` automatically indexes and syncs them to both `localhost:8088` and your tablet over Wi-Fi.
-* **Offline Caching**: All opened checklists are cached permanently on the tablet—fly even when your PC is turned off.
-* **Direct Import**: Add PDFs directly from your tablet storage via the `+ ADD CHECKLIST` file picker.
+* **Two-Way Local Wi-Fi Sync**: Drop `.pdf` checklists directly into the PC's `checklists/` folder (including aircraft subfolders like `checklists/A320/*.pdf`) and `Virtual-EFB.exe` automatically indexes and syncs them to both `localhost:8088` and your tablet over Wi-Fi.
+* **Offline Caching**: Checklists are automatically cached onto the tablet (with an in-app `✓ X/X OFFLINE` status badge) so they stay saved and open reliably even when your PC is turned off.
+* **Direct Import**: Add PDFs directly from your tablet storage via the `+ PDF` file picker.
+
+### 📝 Writable Flight Notes / Scratchpad
+* **Handwriting & Stylus Support**: Multi-page ink scratchpad with **Pen**, **Highlighter**, **Eraser**, 6 cockpit ink colors, 3 stroke widths, **Undo/Redo** (including after Clear), **Dark Slate / Light Paper** toggle, and an optional **Stylus-only** palm-rejection mode.
+* **Aviation Page Templates**: Switch per page between **CRAFT / ATIS** clearance sheets, **Lined**, **Grid**, and **Blank** backgrounds.
+* **Offline Auto-Save**: All pages and strokes save automatically on your tablet in IndexedDB for instant offline access.
 
 ### 🧭 Wind Components, METAR & Live D-ATIS
 * **Runway Wind Vectors**: Enter an ICAO airport code to load runways, calculate headwind, tailwind, and crosswind components, and highlight the optimal runway.
@@ -130,7 +135,7 @@ The compiled, aligned, and signed `EFB.apk` will be output directly to the root 
 ├── index.html              # EFB launcher UI (bundled inside the Android app)
 ├── css/                    # Cockpit theme styling
 ├── js/                     # EFB app state and local sync engine
-├── apps/                   # Bundled utilities (Checklists, Wind Calc, Windy)
+├── apps/                   # Bundled utilities (Checklists, Notes, Wind Calc, Windy)
 ├── checklists/             # Drop your aircraft PDF checklists here
 ├── data/                   # Runway heading corrections & synced app/settings state (state.json)
 ├── vendor/                 # Bundled runway database & PDF.js library

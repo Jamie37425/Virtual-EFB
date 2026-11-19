@@ -247,37 +247,57 @@ class VirtualEfbServer {
                     // API: save-checklist
                     if (method == "POST" && path == "api/save-checklist") {
                         try {
-                            var matchAc = Regex.Match(body, "\"aircraft\"\\s*:\\s*\"(.*?)\"");
-                            var matchTitle = Regex.Match(body, "\"title\"\\s*:\\s*\"(.*?)\"");
-                            var matchB64 = Regex.Match(body, "\"base64\"\\s*:\\s*\"(.*?)\"");
-                            var matchId = Regex.Match(body, "\"id\"\\s*:\\s*\"(.*?)\"");
+                            var matchAc = Regex.Match(body, @"""aircraft""\s*:\s*""((?:\\.|[^""\\])*)""");
+                            var matchTitle = Regex.Match(body, @"""title""\s*:\s*""((?:\\.|[^""\\])*)""");
+                            var matchB64 = Regex.Match(body, @"""base64""\s*:\s*""((?:\\.|[^""\\])*)""");
+                            var matchId = Regex.Match(body, @"""id""\s*:\s*""((?:\\.|[^""\\])*)""");
 
+                            string savedRel = "";
                             if (matchAc.Success && matchTitle.Success && matchB64.Success) {
-                                string ac = matchAc.Groups[1].Value;
-                                string title = matchTitle.Groups[1].Value;
-                                string b64 = matchB64.Groups[1].Value;
-                                string id = matchId.Success ? matchId.Groups[1].Value : ("chk_" + DateTime.UtcNow.Ticks);
+                                string ac = JsonUnescape(matchAc.Groups[1].Value).Trim();
+                                if (string.IsNullOrEmpty(ac)) ac = "OTHER";
+                                string title = JsonUnescape(matchTitle.Groups[1].Value).Trim();
+                                if (string.IsNullOrEmpty(title)) title = "Checklist";
+                                string b64 = JsonUnescape(matchB64.Groups[1].Value);
+                                string id = matchId.Success ? JsonUnescape(matchId.Groups[1].Value) : ("chk_" + DateTime.UtcNow.Ticks);
 
-                                string safeName = Regex.Replace(ac + "-" + title, @"[^A-Za-z0-9._-]+", "-").Trim('-') + ".pdf";
+                                string safeName = Regex.Replace(ac + "-" + title, @"[^A-Za-z0-9._-]+", "-").Trim('-');
+                                if (string.IsNullOrEmpty(safeName)) safeName = "checklist-" + DateTime.UtcNow.Ticks;
+                                safeName += ".pdf";
+                                savedRel = "../checklists/" + safeName;
+
                                 string chkDir = Path.Combine(rootDir, "checklists");
-                                if (!Directory.Exists(chkDir)) Directory.CreateDirectory(chkDir);
+                                lock (checklistLock) {
+                                    if (!Directory.Exists(chkDir)) Directory.CreateDirectory(chkDir);
+                                    string destPath = Path.Combine(chkDir, safeName);
+                                    byte[] pdfBytes = Convert.FromBase64String(b64);
+                                    File.WriteAllBytes(destPath, pdfBytes);
 
-                                File.WriteAllBytes(Path.Combine(chkDir, safeName), Convert.FromBase64String(b64));
-
-                                string idxPath = Path.Combine(chkDir, "index.json");
-                                string idxContent = File.Exists(idxPath) ? File.ReadAllText(idxPath, Encoding.UTF8).Trim() : "[]";
-                                if (!idxContent.Contains(safeName)) {
-                                    string newItem = "{\"id\":\"" + id + "\",\"aircraft\":\"" + ac + "\",\"title\":\"" + title + "\",\"file\":\"../checklists/" + safeName + "\"}";
-                                    if (idxContent == "[]" || string.IsNullOrEmpty(idxContent)) {
-                                        idxContent = "[" + newItem + "]";
-                                    } else {
-                                        idxContent = idxContent.TrimEnd(']', ' ', '\r', '\n') + "," + newItem + "]";
+                                    string idxPath = Path.Combine(chkDir, "index.json");
+                                    string existingRaw = File.Exists(idxPath) ? File.ReadAllText(idxPath, Encoding.UTF8) : "[]";
+                                    var updated = new List<string>();
+                                    foreach (Match obj in Regex.Matches(existingRaw, @"\{[^{}]*\}")) {
+                                        string blk = obj.Value;
+                                        var mId = Regex.Match(blk, @"""id""\s*:\s*""((?:\\.|[^""\\])*)""");
+                                        var mFile = Regex.Match(blk, @"""file""\s*:\s*""((?:\\.|[^""\\])*)""");
+                                        string existingId = mId.Success ? JsonUnescape(mId.Groups[1].Value) : "";
+                                        string existingFile = mFile.Success ? JsonUnescape(mFile.Groups[1].Value) : "";
+                                        if (existingId.Equals(id, StringComparison.OrdinalIgnoreCase) || existingFile.Equals(savedRel, StringComparison.OrdinalIgnoreCase)) {
+                                            continue;
+                                        }
+                                        updated.Add(blk);
                                     }
-                                    File.WriteAllText(idxPath, idxContent, Encoding.UTF8);
+                                    updated.Add("{\"id\":\"" + JsonEscape(id) + "\",\"aircraft\":\"" + JsonEscape(ac) + "\",\"title\":\"" + JsonEscape(title) + "\",\"file\":\"" + JsonEscape(savedRel) + "\",\"size\":" + pdfBytes.Length + "}");
+                                    string newJson = "[\r\n  " + string.Join(",\r\n  ", updated.ToArray()) + "\r\n]";
+                                    File.WriteAllText(idxPath, newJson, new UTF8Encoding(false));
                                 }
+                                SyncChecklistFolder();
                             }
-                            byte[] ok = Encoding.UTF8.GetBytes("{\"ok\":true}");
-                            SendResponse(stream, 200, "OK", "application/json; charset=utf-8", ok);
+                            string resp = string.IsNullOrEmpty(savedRel)
+                                ? "{\"ok\":false,\"error\":\"missing fields\"}"
+                                : "{\"ok\":true,\"file\":\"" + JsonEscape(savedRel) + "\"}";
+                            byte[] ok = Encoding.UTF8.GetBytes(resp);
+                            SendResponse(stream, string.IsNullOrEmpty(savedRel) ? 400 : 200, string.IsNullOrEmpty(savedRel) ? "Bad Request" : "OK", "application/json; charset=utf-8", ok);
                         } catch {
                             SendResponse(stream, 500, "Internal Server Error", "text/plain", new byte[0]);
                         }
@@ -287,19 +307,41 @@ class VirtualEfbServer {
                     // API: delete-checklist
                     if (method == "POST" && path == "api/delete-checklist") {
                         try {
-                            var matchId = Regex.Match(body, "\"id\"\\s*:\\s*\"(.*?)\"");
+                            var matchId = Regex.Match(body, @"""id""\s*:\s*""((?:\\.|[^""\\])*)""");
                             if (matchId.Success) {
-                                string id = matchId.Groups[1].Value;
+                                string id = JsonUnescape(matchId.Groups[1].Value);
                                 string chkDir = Path.Combine(rootDir, "checklists");
+                                string chkFullDir = Path.GetFullPath(chkDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                                 string idxPath = Path.Combine(chkDir, "index.json");
-                                if (File.Exists(idxPath)) {
-                                    string raw = File.ReadAllText(idxPath, Encoding.UTF8);
-                                    string pattern = @"\{[^{}]*?""id""\s*:\s*""" + Regex.Escape(id) + @"""[^{}]*?\},?";
-                                    string updated = Regex.Replace(raw, pattern, "");
-                                    updated = Regex.Replace(updated, @",\s*\]", "]");
-                                    updated = Regex.Replace(updated, @"\[\s*,", "[");
-                                    File.WriteAllText(idxPath, updated, Encoding.UTF8);
+                                lock (checklistLock) {
+                                    if (File.Exists(idxPath)) {
+                                        string raw = File.ReadAllText(idxPath, Encoding.UTF8);
+                                        var remaining = new List<string>();
+                                        foreach (Match obj in Regex.Matches(raw, @"\{[^{}]*\}")) {
+                                            string blk = obj.Value;
+                                            var mId = Regex.Match(blk, @"""id""\s*:\s*""((?:\\.|[^""\\])*)""");
+                                            string blkId = mId.Success ? JsonUnescape(mId.Groups[1].Value) : "";
+                                            if (blkId.Equals(id, StringComparison.OrdinalIgnoreCase)) {
+                                                var mFile = Regex.Match(blk, @"""file""\s*:\s*""((?:\\.|[^""\\])*)""");
+                                                if (mFile.Success) {
+                                                    string fileVal = JsonUnescape(mFile.Groups[1].Value);
+                                                    string rel = Regex.Replace(fileVal, @"^(?:\.\./checklists/|/?checklists/)", "", RegexOptions.IgnoreCase).TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                                                    if (!string.IsNullOrEmpty(rel)) {
+                                                        string target = Path.GetFullPath(Path.Combine(chkDir, rel));
+                                                        if (target.StartsWith(chkFullDir, StringComparison.OrdinalIgnoreCase) && File.Exists(target)) {
+                                                            try { File.Delete(target); } catch {}
+                                                        }
+                                                    }
+                                                }
+                                                continue;
+                                            }
+                                            remaining.Add(blk);
+                                        }
+                                        string newJson = remaining.Count == 0 ? "[]" : "[\r\n  " + string.Join(",\r\n  ", remaining.ToArray()) + "\r\n]";
+                                        File.WriteAllText(idxPath, newJson, new UTF8Encoding(false));
+                                    }
                                 }
+                                SyncChecklistFolder();
                             }
                             byte[] ok = Encoding.UTF8.GetBytes("{\"ok\":true}");
                             SendResponse(stream, 200, "OK", "application/json; charset=utf-8", ok);
@@ -424,12 +466,17 @@ class VirtualEfbServer {
             try {
                 string chkDir = Path.Combine(rootDir, "checklists");
                 if (!Directory.Exists(chkDir)) Directory.CreateDirectory(chkDir);
+                string chkFullDir = Path.GetFullPath(chkDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 string idxPath = Path.Combine(chkDir, "index.json");
 
-                var diskFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (string f in Directory.GetFiles(chkDir, "*.pdf")) {
-                    string name = Path.GetFileName(f);
-                    diskFiles[name] = name;
+                var diskFiles = new Dictionary<string, KeyValuePair<string, long>>(StringComparer.OrdinalIgnoreCase);
+                foreach (string f in Directory.GetFiles(chkDir, "*.pdf", SearchOption.AllDirectories)) {
+                    string full = Path.GetFullPath(f);
+                    if (!full.StartsWith(chkFullDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    string rel = full.Substring(chkFullDir.Length).Replace('\\', '/');
+                    long size = 0;
+                    try { size = new FileInfo(full).Length; } catch {}
+                    diskFiles[rel] = new KeyValuePair<string, long>(rel, size);
                 }
 
                 var entries = new List<string>();
@@ -445,32 +492,40 @@ class VirtualEfbServer {
                     if (!mFile.Success) continue;
 
                     string fileVal = JsonUnescape(mFile.Groups[1].Value);
-                    string fileName = Path.GetFileName(fileVal.Replace('/', Path.DirectorySeparatorChar));
-                    if (!diskFiles.ContainsKey(fileName) || seenFiles.Contains(fileName)) continue;
+                    string relKey = Regex.Replace(fileVal, @"^(?:\.\./checklists/|/?checklists/)", "", RegexOptions.IgnoreCase).TrimStart('/').Replace('\\', '/');
+                    if (!diskFiles.ContainsKey(relKey) || seenFiles.Contains(relKey)) continue;
 
-                    seenFiles.Add(fileName);
-                    string id = mId.Success ? JsonUnescape(mId.Groups[1].Value) : ("pdf_" + Regex.Replace(fileName.ToLower(), @"[^a-z0-9]+", "_").Trim('_'));
+                    var info = diskFiles[relKey];
+                    seenFiles.Add(info.Key);
+                    string id = mId.Success ? JsonUnescape(mId.Groups[1].Value) : ("pdf_" + Regex.Replace(info.Key.ToLower(), @"[^a-z0-9]+", "_").Trim('_'));
                     string ac = mAc.Success ? JsonUnescape(mAc.Groups[1].Value) : "OTHER";
-                    string title = mTitle.Success ? JsonUnescape(mTitle.Groups[1].Value) : Path.GetFileNameWithoutExtension(fileName);
-                    string exactName = diskFiles[fileName];
+                    string title = mTitle.Success ? JsonUnescape(mTitle.Groups[1].Value) : Path.GetFileNameWithoutExtension(info.Key);
 
-                    entries.Add("{\"id\":\"" + JsonEscape(id) + "\",\"aircraft\":\"" + JsonEscape(ac) + "\",\"title\":\"" + JsonEscape(title) + "\",\"file\":\"../checklists/" + JsonEscape(exactName) + "\"}");
+                    entries.Add("{\"id\":\"" + JsonEscape(id) + "\",\"aircraft\":\"" + JsonEscape(ac) + "\",\"title\":\"" + JsonEscape(title) + "\",\"file\":\"../checklists/" + JsonEscape(info.Key) + "\",\"size\":" + info.Value + "}");
                 }
 
-                var sortedDisk = new List<string>(diskFiles.Values);
-                sortedDisk.Sort(StringComparer.OrdinalIgnoreCase);
-                foreach (string fileName in sortedDisk) {
-                    if (seenFiles.Contains(fileName)) continue;
-                    seenFiles.Add(fileName);
+                var sortedDisk = new List<KeyValuePair<string, long>>(diskFiles.Values);
+                sortedDisk.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Key, b.Key));
+                foreach (var kv in sortedDisk) {
+                    string relPath = kv.Key;
+                    if (seenFiles.Contains(relPath)) continue;
+                    seenFiles.Add(relPath);
+                    string fileName = Path.GetFileName(relPath);
                     string baseName = Path.GetFileNameWithoutExtension(fileName);
-                    string id = "pdf_" + Regex.Replace(fileName.ToLower(), @"[^a-z0-9]+", "_").Trim('_');
-                    var mAc = Regex.Match(baseName, @"^([A-Za-z0-9]+(?:-\d+)?)\b");
-                    string ac = mAc.Success ? mAc.Groups[1].Value.ToUpper() : "OTHER";
+                    string id = "pdf_" + Regex.Replace(relPath.ToLower(), @"[^a-z0-9]+", "_").Trim('_');
+                    string ac = "OTHER";
+                    int slashIdx = relPath.IndexOf('/');
+                    if (slashIdx > 0) {
+                        ac = relPath.Substring(0, slashIdx).ToUpper();
+                    } else {
+                        var mAc = Regex.Match(baseName, @"^([A-Za-z0-9]+(?:-\d+)?)\b");
+                        if (mAc.Success) ac = mAc.Groups[1].Value.ToUpper();
+                    }
                     string title = Regex.Replace(baseName, @"[-_]+", " ");
                     title = Regex.Replace(title, @"\s+", " ").Trim();
                     if (string.IsNullOrEmpty(title)) title = baseName;
 
-                    entries.Add("{\"id\":\"" + JsonEscape(id) + "\",\"aircraft\":\"" + JsonEscape(ac) + "\",\"title\":\"" + JsonEscape(title) + "\",\"file\":\"../checklists/" + JsonEscape(fileName) + "\"}");
+                    entries.Add("{\"id\":\"" + JsonEscape(id) + "\",\"aircraft\":\"" + JsonEscape(ac) + "\",\"title\":\"" + JsonEscape(title) + "\",\"file\":\"../checklists/" + JsonEscape(relPath) + "\",\"size\":" + kv.Value + "}");
                 }
 
                 string newJson = entries.Count == 0 ? "[]" : "[\r\n  " + string.Join(",\r\n  ", entries.ToArray()) + "\r\n]";

@@ -8,22 +8,23 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.1.0';
+  const VERSION = '2.3.0';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
   const DEFAULT_STAMP = 1794585000000;
   const LS_APPS = 'efb.apps.v1';
   const LS_SETTINGS = 'efb.settings.v1';
   const LS_STAMP = 'efb.stamp.v1';
   const LS_DIRTY = 'efb.dirty.v1';
+  const NEW_BUILTINS = ['notes'];
 
   const COLORS = [
     '#0a9fd6', '#2563eb', '#1e3a8a', '#0d9488', '#16a34a',
     '#d97706', '#dc2626', '#c026d3', '#7c3aed', '#475569',
   ];
 
-  const DEFAULT_APPS = [{"id":"chk","name":"Checklists","type":"url","url":"apps/checklist.html","icon":"☑","color":"#16a34a","mode":"embed"},{"id":"calc","name":"Wind & Conv","type":"url","url":"apps/calc.html","icon":"🧭","color":"#0a9fd6","mode":"embed"},{"id":"windy","name":"Windy","type":"url","url":"apps/windy.html","icon":"🌀","color":"#7c3aed","mode":"embed","embedOk":true}];
+  const DEFAULT_APPS = [{"id":"chk","name":"Checklists","type":"url","url":"apps/checklist.html","icon":"☑","color":"#16a34a","mode":"embed"},{"id":"notes","name":"Notes","type":"url","url":"apps/notes.html","icon":"📝","color":"#ffb300","mode":"embed"},{"id":"calc","name":"Wind & Conv","type":"url","url":"apps/calc.html","icon":"🧭","color":"#0a9fd6","mode":"embed"},{"id":"windy","name":"Windy","type":"url","url":"apps/windy.html","icon":"🌀","color":"#7c3aed","mode":"embed","embedOk":true}];
 
-  const DEFAULT_SETTINGS = {"simbriefId":"","callsign":"","dim":0,"wake":true,"seconds":false};
+  const DEFAULT_SETTINGS = {"simbriefId":"","callsign":"","dim":0,"wake":true,"seconds":false,"dismissedBuiltins":[]};
 
   /* ---------------- tiny IndexedDB key/value store (for HTML files) ---------------- */
   const idb = (() => {
@@ -185,7 +186,10 @@
       if (!r.ok) return;
       try {
         const res = await r.json();
-        if (res && res.stamp) {
+        if (res && res.ignored) {
+          localStorage.removeItem(LS_DIRTY);
+          syncWithServer();
+        } else if (res && res.stamp) {
           const appliedStamp = +(res.stamp || 0);
           const curStamp = +(localStorage.getItem(LS_STAMP) || 0);
           if (appliedStamp >= curStamp) {
@@ -199,6 +203,23 @@
         localStorage.removeItem(LS_DIRTY);
       }
     }).catch(() => {});
+  }
+
+  function ensureBuiltinApps() {
+    const dismissed = Array.isArray(settings.dismissedBuiltins) ? settings.dismissedBuiltins : [];
+    let changed = false;
+    for (const id of NEW_BUILTINS) {
+      if (dismissed.includes(id)) continue;
+      const def = DEFAULT_APPS.find((a) => a.id === id);
+      if (def && !apps.some((a) => a.id === def.id || a.url === def.url)) {
+        const chkIdx = apps.findIndex((a) => a.id === 'chk');
+        if (chkIdx >= 0) apps.splice(chkIdx + 1, 0, clone(def));
+        else apps.push(clone(def));
+        changed = true;
+      }
+    }
+    try { localStorage.removeItem('efb.seededBuiltins.v1'); } catch {}
+    return changed;
   }
 
   let syncingState = false;
@@ -220,6 +241,7 @@
         localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
         localStorage.setItem(LS_STAMP, String(Math.max(remoteStamp, localStamp)));
         localStorage.removeItem(LS_DIRTY);
+        if (ensureBuiltinApps()) saveApps();
         applySettings();
         renderGrid();
       } else if (isDirty && localStamp > remoteStamp) {
@@ -691,6 +713,13 @@
     if (!confirm(`Delete "${app.name}" from the EFB?`)) return;
     closeApp(app.id);
     apps = apps.filter((a) => a.id !== app.id);
+    if (NEW_BUILTINS.includes(app.id)) {
+      const dismissed = Array.isArray(settings.dismissedBuiltins) ? settings.dismissedBuiltins : [];
+      if (!dismissed.includes(app.id)) {
+        settings.dismissedBuiltins = [...dismissed, app.id];
+        localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
+      }
+    }
     if (app.type === 'file') idb.del(app.id).catch(() => {});
     saveApps();
     renderGrid();
@@ -1025,6 +1054,7 @@
       applySettings();
     }
   });
+  if (ensureBuiltinApps()) saveApps();
   applySettings();
   syncWithServer();
   window.addEventListener('focus', syncWithServer);

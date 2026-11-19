@@ -89,6 +89,12 @@
   .tb-btn:disabled { opacity: 0.35; pointer-events: none; }
   .tb-btn.on { border-color: var(--amber); color: var(--amber); }
   .page-ind { font-family: var(--mono); font-size: 12px; color: var(--green); padding: 0 4px; white-space: nowrap; }
+  .cache-badge {
+    font-family: var(--mono); font-size: 10px; letter-spacing: 0.8px; padding: 3px 7px;
+    border-radius: 5px; border: 1px solid var(--amber); color: var(--amber);
+    background: rgba(255,179,0,0.08); white-space: nowrap; flex: 0 0 auto;
+  }
+  .cache-badge.ok { border-color: var(--green); color: var(--green); background: rgba(45,255,110,0.08); }
 
   .canvas-scroll {
     flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column;
@@ -162,6 +168,7 @@
     <button class="tb-btn" id="btnFit" title="Fit width">FIT</button>
     <button class="tb-btn" id="btnZoomIn" title="Zoom in">+</button>
     <button class="tb-btn" id="btnNight" title="Invert PDF colours for night cockpit">☾</button>
+    <span class="cache-badge" id="cacheBadge" hidden></span>
     <button class="btn btn-amber" id="btnAddPdf">+ PDF</button>
   </header>
 
@@ -232,9 +239,21 @@
 
   const LS_META = 'efb.pdfchecklists.meta.v1';
   const LS_STATE = 'efb.pdfchecklists.state.v1';
+  const LS_PC_INDEX = 'efb.chk.pcIndex.v1';
+  const LS_CACHE_META = 'efb.chk.cacheMeta.v1';
   const COMMON_AC = ['A320', 'A330', 'A350', 'A380', 'B738', 'B777', 'B787', 'CRJ', 'ATR'];
 
   const $ = (id) => document.getElementById(id);
+  function loadJSON(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return fallback;
+      const v = JSON.parse(raw);
+      return v ?? fallback;
+    } catch {
+      return fallback;
+    }
+  }
 
   /* -------- IndexedDB for storing uploaded PDF binaries -------- */
   const idb = (() => {
@@ -269,7 +288,21 @@
 
   let pdfDoc = null;
   let currentScale = 1.25;
-  let rendering = false;
+  let loadToken = 0;
+  let renderToken = 0;
+
+  function updateCacheBadge(cachedCount, totalCount) {
+    const el = $('cacheBadge');
+    if (!el) return;
+    if (!IN_APP || !totalCount) {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = false;
+    const allCached = cachedCount >= totalCount;
+    el.classList.toggle('ok', allCached);
+    el.textContent = allCached ? `✓ ${totalCount}/${totalCount} OFFLINE` : `CACHING ${cachedCount}/${totalCount}...`;
+  }
 
   /* -------- Sync tablet/browser-imported PDFs to local checklists/ folder when running on PC -------- */
   function bytesToBase64(bytes) {
@@ -312,10 +345,27 @@
     const t = setTimeout(() => ctl.abort(), ms);
     return fetch(url, Object.assign({}, opts, { signal: ctl.signal })).finally(() => clearTimeout(t));
   }
+  function toPcFileUrl(pc, filePath) {
+    const s = String(filePath || '');
+    if (/^https?:\/\//i.test(s)) return s;
+    const rel = s.replace(/^\.\.\/checklists\//, '').replace(/^\/+/, '');
+    return pc + '/checklists/' + rel.split('/').map(encodeURIComponent).join('/');
+  }
+  function toBundledFileUrl(filePath) {
+    const s = String(filePath || '');
+    const m = s.match(/\/checklists\/(.+)$/i);
+    if (!m) return s;
+    const parts = m[1].split('/').map((seg) => {
+      try { return decodeURIComponent(seg); } catch { return seg; }
+    });
+    return '../checklists/' + parts.map(encodeURIComponent).join('/');
+  }
 
   async function trySaveToDiskFolder(doc, bytes) {
+    const base = apiBase();
+    if (!base) return false;
     try {
-      const r = await fetch(apiBase() + 'api/save-checklist', {
+      const r = await fetchTimeout(base + 'api/save-checklist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -324,13 +374,25 @@
           title: doc.title,
           base64: bytesToBase64(bytes),
         }),
-      });
+      }, 4500);
       if (!r.ok) return false;
       const res = await r.json();
       if (res && res.ok && res.file) {
-        // Saved to C:\Users\princ\Desktop\App\checklists! Promote to folder PDF
+        const pc = getPcBase();
+        const fileUrl = pc ? toPcFileUrl(pc, res.file) : res.file;
+        const size = bytes ? (bytes.byteLength || bytes.length || 0) : 0;
+        // Cache the PDF binary on the tablet BEFORE deleting the temporary upload key so it works offline too
+        if (IN_APP && bytes) {
+          await idb.set('cache_' + doc.id, bytes).catch(() => {});
+          const meta = loadJSON(LS_CACHE_META, {});
+          meta[doc.id] = { file: fileUrl, size };
+          localStorage.setItem(LS_CACHE_META, JSON.stringify(meta));
+        }
         if (!builtinDocs.some((b) => b.id === doc.id)) {
-          builtinDocs.push({ id: doc.id, aircraft: doc.aircraft, title: doc.title, file: res.file, source: 'builtin' });
+          builtinDocs.push({ id: doc.id, aircraft: doc.aircraft, title: doc.title, file: fileUrl, size, source: 'builtin' });
+        }
+        if (IN_APP && pc) {
+          localStorage.setItem(LS_PC_INDEX, JSON.stringify(builtinDocs));
         }
         userDocs = userDocs.filter((u) => u.id !== doc.id);
         saveMeta();
@@ -435,6 +497,8 @@
 
   /* -------- Open & Render PDF -------- */
   async function openChecklist(id) {
+    const myLoad = ++loadToken;
+    renderToken++; // Cancel any in-flight page render immediately
     const doc = allDocs().find((d) => d.id === id);
     if (!doc) {
       pdfDoc = null;
@@ -452,32 +516,56 @@
       let loadingTask;
       if (doc.source === 'file') {
         const bytes = await idb.get(doc.id);
+        if (myLoad !== loadToken) return;
         if (!bytes) throw new Error('PDF data missing on tablet');
         loadingTask = pdfjsLib.getDocument({ data: bytes.slice ? bytes.slice(0) : new Uint8Array(bytes) });
       } else if (IN_APP) {
         let bytes = await idb.get('cache_' + doc.id).catch(() => null);
+        if (myLoad !== loadToken) return;
         if (!bytes) {
-          const r = await fetch(doc.file);
-          if (r.ok) {
+          const r = await fetchTimeout(doc.file, { cache: 'no-store' }, 5000).catch(() => null);
+          if (myLoad !== loadToken) return;
+          if (r && r.ok) {
             bytes = new Uint8Array(await r.arrayBuffer());
+            if (myLoad !== loadToken) return;
             await idb.set('cache_' + doc.id, bytes).catch(() => {});
+            const meta = loadJSON(LS_CACHE_META, {});
+            meta[doc.id] = { file: doc.file, size: doc.size || bytes.byteLength };
+            localStorage.setItem(LS_CACHE_META, JSON.stringify(meta));
+          } else {
+            const bundled = toBundledFileUrl(doc.file);
+            if (bundled !== doc.file) {
+              const fb = await fetchTimeout(bundled, { cache: 'no-store' }, 3000).catch(() => null);
+              if (myLoad !== loadToken) return;
+              if (fb && fb.ok) {
+                bytes = new Uint8Array(await fb.arrayBuffer());
+                if (myLoad !== loadToken) return;
+                await idb.set('cache_' + doc.id, bytes).catch(() => {});
+              }
+            }
           }
         }
         if (bytes) {
           loadingTask = pdfjsLib.getDocument({ data: bytes.slice ? bytes.slice(0) : new Uint8Array(bytes) });
         } else {
-          loadingTask = pdfjsLib.getDocument(doc.file);
+          throw new Error('Checklist is not cached on this tablet yet. Open Start-EFB.bat or Virtual-EFB.exe on your PC once to sync it.');
         }
       } else {
         loadingTask = pdfjsLib.getDocument(doc.file);
       }
-      pdfDoc = await loadingTask.promise;
-      await renderAllPages();
+      const loadedDoc = await loadingTask.promise;
+      if (myLoad !== loadToken) {
+        try { loadedDoc.destroy(); } catch {}
+        return;
+      }
+      pdfDoc = loadedDoc;
+      await renderAllPages(loadedDoc);
     } catch (err) {
+      if (myLoad !== loadToken) return;
       console.error('PDF load error:', err);
       clearPages();
       const msg = document.createElement('div');
-      msg.className = 'empty-state';
+      msg.className = 'empty-state pdf-error';
       msg.innerHTML = `<h2>COULD NOT LOAD PDF</h2><p>${err.message || err}</p>`;
       $('scrollArea').appendChild(msg);
     }
@@ -485,18 +573,21 @@
 
   function clearPages() {
     const area = $('scrollArea');
-    [...area.querySelectorAll('.page-wrap')].forEach((el) => el.remove());
+    [...area.querySelectorAll('.page-wrap, .pdf-error')].forEach((el) => el.remove());
   }
 
-  async function renderAllPages() {
-    if (!pdfDoc || rendering) return;
-    rendering = true;
+  async function renderAllPages(docArg = pdfDoc) {
+    const doc = docArg;
+    if (!doc) return;
+    const myRender = ++renderToken;
     clearPages();
     const area = $('scrollArea');
-    const total = pdfDoc.numPages;
+    const total = doc.numPages || 0;
+    if (total < 1) throw new Error('PDF contains no pages');
     $('pageInd').textContent = `1 / ${total}`;
 
-    const firstPage = await pdfDoc.getPage(1);
+    const firstPage = await doc.getPage(1);
+    if (myRender !== renderToken) return;
     const unscaled = firstPage.getViewport({ scale: 1 });
     const availW = Math.max(280, area.clientWidth - 36);
     if (uiState.scale === 'fit') {
@@ -508,7 +599,9 @@
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
     for (let p = 1; p <= total; p++) {
-      const page = p === 1 ? firstPage : await pdfDoc.getPage(p);
+      if (myRender !== renderToken) return;
+      const page = p === 1 ? firstPage : await doc.getPage(p);
+      if (myRender !== renderToken) return;
       const vp = page.getViewport({ scale: currentScale });
 
       const wrap = document.createElement('div');
@@ -530,9 +623,11 @@
         canvasContext: ctx,
         viewport: page.getViewport({ scale: currentScale * dpr }),
       }).promise;
+      if (myRender !== renderToken) return;
     }
-    rendering = false;
-    updateVisiblePageIndicator();
+    if (myRender === renderToken) {
+      updateVisiblePageIndicator();
+    }
   }
 
   function updateVisiblePageIndicator() {
@@ -667,15 +762,27 @@
       userDocs = userDocs.filter((d) => d.id !== doc.id);
       saveMeta();
     } else {
-      try {
-        await fetch(apiBase() + 'api/delete-checklist', {
+      const base = apiBase();
+      if (base) {
+        await fetchTimeout(base + 'api/delete-checklist', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: doc.id }),
-        });
-      } catch {}
+        }, 3000).catch(() => null);
+      }
       builtinDocs = builtinDocs.filter((d) => d.id !== doc.id);
-      uiState.hiddenBuiltin = [...(uiState.hiddenBuiltin || []), doc.id];
+      await idb.del('cache_' + doc.id).catch(() => {});
+      const cacheMeta = loadJSON(LS_CACHE_META, {});
+      if (cacheMeta[doc.id]) {
+        delete cacheMeta[doc.id];
+        localStorage.setItem(LS_CACHE_META, JSON.stringify(cacheMeta));
+      }
+      if (IN_APP && loadJSON(LS_PC_INDEX, null) !== null) {
+        localStorage.setItem(LS_PC_INDEX, JSON.stringify(builtinDocs));
+      }
+      if (!uiState.hiddenBuiltin.includes(doc.id)) {
+        uiState.hiddenBuiltin = [...(uiState.hiddenBuiltin || []), doc.id];
+      }
       saveState();
     }
     const remaining = docsForCurrentAircraft();
@@ -688,10 +795,76 @@
   }
 
   /* -------- Initialize & Auto-Sync with PC checklists/ folder -------- */
-  const LS_PC_INDEX = 'efb.chk.pcIndex.v1';
-  async function syncFolderChecklists() {
+  let precaching = false;
+  async function refreshOfflineBadge(docs) {
+    if (!IN_APP) return;
+    if (!docs.length) { updateCacheBadge(0, 0); return; }
+    let cachedCount = 0;
+    for (const d of docs) {
+      const has = await idb.get('cache_' + d.id).catch(() => null);
+      if (has) cachedCount++;
+    }
+    updateCacheBadge(cachedCount, docs.length);
+  }
+
+  async function precachePcChecklists(docs) {
+    if (!IN_APP || precaching) return;
+    precaching = true;
     try {
-      let res = null, fromPc = false;
+      const meta = loadJSON(LS_CACHE_META, {});
+      const validIds = new Set(docs.map((d) => d.id));
+      let metaDirty = false;
+      for (const id of Object.keys(meta)) {
+        if (!validIds.has(id)) {
+          await idb.del('cache_' + id).catch(() => {});
+          delete meta[id];
+          metaDirty = true;
+        }
+      }
+      if (metaDirty) {
+        localStorage.setItem(LS_CACHE_META, JSON.stringify(meta));
+      }
+      let readyCount = 0;
+      for (const d of docs) {
+        const cached = await idb.get('cache_' + d.id).catch(() => null);
+        const prev = meta[d.id];
+        const changed = !cached || !prev || prev.file !== d.file || (d.size && prev.size !== d.size);
+        if (!changed) {
+          readyCount++;
+          updateCacheBadge(readyCount, docs.length);
+          continue;
+        }
+        updateCacheBadge(readyCount, docs.length);
+        const pr = await fetchTimeout(d.file, { cache: 'no-store' }, 15000).catch(() => null);
+        if (pr && pr.ok) {
+          const bytes = new Uint8Array(await pr.arrayBuffer());
+          await idb.set('cache_' + d.id, bytes).catch(() => {});
+          meta[d.id] = { file: d.file, size: d.size || bytes.byteLength };
+          localStorage.setItem(LS_CACHE_META, JSON.stringify(meta));
+          readyCount++;
+          updateCacheBadge(readyCount, docs.length);
+        }
+      }
+      updateCacheBadge(readyCount, docs.length);
+    } finally {
+      precaching = false;
+    }
+  }
+
+  async function migratePendingUserDocs() {
+    if (!userDocs.some((d) => d.source === 'file')) return;
+    for (const d of [...userDocs]) {
+      if (d.source === 'file') {
+        const bytes = await idb.get(d.id).catch(() => null);
+        if (bytes) await trySaveToDiskFolder(d, bytes);
+      }
+    }
+  }
+
+  async function syncFolderChecklists() {
+    let fromPc = false;
+    try {
+      let res = null;
       const pc = getPcBase();
       if (pc) {
         try {
@@ -703,52 +876,46 @@
         const raw = await res.json();
         const list = Array.isArray(raw) ? raw : (raw && raw.file ? [raw] : []);
         builtinDocs = list.map((d) => Object.assign({ source: 'builtin' }, d, fromPc
-          ? { file: pc + '/checklists/' + String(d.file).replace(/^\.\.\/checklists\//, '').split('/').map(encodeURIComponent).join('/') }
+          ? { file: toPcFileUrl(pc, d.file) }
           : {}));
         if (fromPc) {
-          localStorage.setItem(LS_PC_INDEX, JSON.stringify(builtinDocs));
-          // Pre-cache PDFs onto the tablet in the background so they work even when the PC is off
-          for (const d of builtinDocs) {
-            idb.get('cache_' + d.id).then(async (cached) => {
-              if (!cached) {
-                const pr = await fetch(d.file).catch(() => null);
-                if (pr && pr.ok) await idb.set('cache_' + d.id, new Uint8Array(await pr.arrayBuffer())).catch(() => {});
-              }
-            }).catch(() => {});
+          if (IN_APP) {
+            localStorage.setItem(LS_PC_INDEX, JSON.stringify(builtinDocs));
+          }
+          precachePcChecklists(builtinDocs);
+          // Un-hide any checklist that currently exists in the PC's checklists/ folder
+          const validIds = new Set(builtinDocs.map((d) => d.id));
+          if (Array.isArray(uiState.hiddenBuiltin) && uiState.hiddenBuiltin.length) {
+            uiState.hiddenBuiltin = uiState.hiddenBuiltin.filter((id) => !validIds.has(id));
+            saveState();
           }
         }
       } else {
         const cachedIndex = IN_APP ? loadJSON(LS_PC_INDEX, null) : null;
-        if (Array.isArray(cachedIndex) && cachedIndex.length) {
-          builtinDocs = cachedIndex;
+        if (Array.isArray(cachedIndex)) {
+          builtinDocs = cachedIndex.map((d) => Object.assign({ source: 'builtin' }, d));
+          refreshOfflineBadge(builtinDocs);
         } else {
-          const fallback = await fetch('../checklists/index.json?t=' + Date.now(), { cache: 'no-store' });
-          if (fallback.ok) {
+          const fallback = await fetchTimeout('../checklists/index.json?t=' + Date.now(), { cache: 'no-store' }, 2500).catch(() => null);
+          if (fallback && fallback.ok) {
             const raw = await fallback.json();
             const list = Array.isArray(raw) ? raw : (raw && raw.file ? [raw] : []);
             builtinDocs = list.map((d) => Object.assign({ source: 'builtin' }, d));
           }
         }
       }
-      // Un-hide any checklist that currently exists in the PC's checklists/ folder
-      const validIds = new Set(builtinDocs.map((d) => d.id));
-      if (Array.isArray(uiState.hiddenBuiltin)) {
-        uiState.hiddenBuiltin = uiState.hiddenBuiltin.filter((id) => !validIds.has(id));
-      }
     } catch (e) {
       console.warn('No checklists/index.json loaded:', e);
     }
+    return fromPc;
   }
 
   async function init() {
-    await syncFolderChecklists();
+    const fromPc = await syncFolderChecklists();
 
-    // Automatically migrate any browser-imported PDFs to the PC's checklists/ folder
-    for (const d of [...userDocs]) {
-      if (d.source === 'file') {
-        const bytes = await idb.get(d.id).catch(() => null);
-        if (bytes) await trySaveToDiskFolder(d, bytes);
-      }
+    // Automatically migrate any tablet/browser-imported PDFs when PC server is online
+    if (fromPc) {
+      await migratePendingUserDocs();
     }
 
     renderUI();
@@ -760,14 +927,28 @@
   }
 
   // Re-sync with PC checklists/ folder whenever switching back to Checklists (and every 5s while open)
+  let checkingUpdates = false;
   async function checkChecklistUpdates() {
-    const prevJson = JSON.stringify(builtinDocs);
-    await syncFolderChecklists();
-    if (JSON.stringify(builtinDocs) !== prevJson) {
-      renderUI();
-      if (!pdfDoc && allDocs().length > 0) {
-        openChecklist(allDocs()[0].id);
+    if (checkingUpdates) return;
+    checkingUpdates = true;
+    try {
+      const prevJson = JSON.stringify(builtinDocs);
+      const fromPc = await syncFolderChecklists();
+      if (fromPc) {
+        await migratePendingUserDocs();
       }
+      if (JSON.stringify(builtinDocs) !== prevJson) {
+        renderUI();
+        const docs = allDocs();
+        const activeValid = docs.some((d) => d.id === uiState.activeId);
+        if ((!pdfDoc || !activeValid) && docs.length > 0) {
+          openChecklist(docs[0].id);
+        } else if (!docs.length) {
+          openChecklist(null);
+        }
+      }
+    } finally {
+      checkingUpdates = false;
     }
   }
   window.addEventListener('focus', checkChecklistUpdates);

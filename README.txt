@@ -1,6 +1,6 @@
 ========================================================================
                      VIRTUAL EFB (Electronic Flight Bag)
-                               Version 2.1
+                               Version 2.3
 ========================================================================
 
 An open-source Electronic Flight Bag designed for flight simulator enthusiasts
@@ -112,6 +112,11 @@ please note that NOT ALL FEATURES will work in a standard web browser:
 - Interactive PDF Checklist Viewer:
   Multi-page checklists with dark/night mode reading, auto-scaling, and
   offline caching so you can fly even when the PC is off.
+
+- Writable Flight Notes / Scratchpad (apps\notes.html):
+  Multi-page ink scratchpad with Pen, Highlighter, Eraser, Undo/Redo,
+  dark/light paper, optional stylus-only palm rejection, and CRAFT/ATIS,
+  Lined, Grid, and Blank templates saved offline on your tablet.
 
 - Wind Components, METAR & Live D-ATIS (apps\calc.html):
   Enter an ICAO airport code to calculate headwind, crosswind, and gust
