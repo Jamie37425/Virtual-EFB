@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.5.1",
+    "date": "2026-12-02",
+    "changes": [
+      "Improved automatic checklist migration from older Virtual-EFB folders so PDF checklists still import even after Virtual-EFB has already been launched once or while the server is already running"
+    ]
+  },
+  {
     "version": "2.5.0",
     "date": "2026-12-02",
     "changes": [

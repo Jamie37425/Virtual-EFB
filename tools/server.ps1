@@ -98,7 +98,7 @@ function Send-Json($stream, [int]$code, [string]$text, [string]$json) {
   Send-Resp $stream $code $text 'application/json; charset=utf-8' ([Text.Encoding]::UTF8.GetBytes($json))
 }
 
-function Find-BestLegacyFolder([string[]]$bases) {
+function Find-LegacyFolders([string[]]$bases) {
   $candidates = New-Object System.Collections.Generic.List[object]
   $seenDirs = New-Object System.Collections.Generic.HashSet[string]([StringComparer]::OrdinalIgnoreCase)
   foreach ($base in $bases) {
@@ -117,45 +117,55 @@ function Find-BestLegacyFolder([string[]]$bases) {
 
         $st = Join-Path $full 'data\state.json'
         $hasValidState = $false
-        $bestTime = [DateTime]::MinValue
+        $stateTime = [DateTime]::MinValue
         if (Test-Path $st -PathType Leaf) {
           try {
             $raw = [IO.File]::ReadAllText($st, [Text.Encoding]::UTF8).Trim()
             if ($raw.StartsWith('{') -and $raw.Contains('"apps"')) {
               $hasValidState = $true
-              $bestTime = (Get-Item $st).LastWriteTimeUtc
+              $stateTime = (Get-Item $st).LastWriteTimeUtc
             }
           } catch {}
         }
         $pdfs = @()
+        $pdfTime = [DateTime]::MinValue
         $chk = Join-Path $full 'checklists'
         if (Test-Path $chk -PathType Container) {
           $pdfs = @(Get-ChildItem $chk -Filter '*.pdf' -Recurse -File -ErrorAction SilentlyContinue)
           foreach ($pdf in $pdfs) {
-            if ($pdf.LastWriteTimeUtc -gt $bestTime) { $bestTime = $pdf.LastWriteTimeUtc }
+            if ($pdf.LastWriteTimeUtc -gt $pdfTime) { $pdfTime = $pdf.LastWriteTimeUtc }
           }
         }
         if ($hasValidState -or $pdfs.Count -gt 0) {
           $candidates.Add([pscustomobject]@{
-            Path     = $full
-            HasState = $hasValidState
-            Pdfs     = $pdfs
-            ChkRoot  = if ($chk) { [IO.Path]::GetFullPath($chk).TrimEnd('\') + '\' } else { '' }
-            LastMod  = $bestTime
+            Path      = $full
+            HasState  = $hasValidState
+            StateTime = $stateTime
+            Pdfs      = $pdfs
+            PdfTime   = $pdfTime
+            ChkRoot   = if ($chk) { [IO.Path]::GetFullPath($chk).TrimEnd('\') + '\' } else { '' }
           })
         }
       }
     }
   }
-  if ($candidates.Count -eq 0) { return $null }
-  return ($candidates | Sort-Object -Property @{Expression = { $_.HasState }; Descending = $true }, @{Expression = { $_.LastMod }; Descending = $true } | Select-Object -First 1)
+  return $candidates
 }
 
 function Import-LegacySiblingData {
   try {
     $dataDir = Join-Path $rootDir 'data'
     $statePath = Join-Path $dataDir 'state.json'
-    if (Test-Path $statePath) { return $null }
+    $chkMarker = Join-Path $dataDir '.checklists-migrated'
+    $dstChkRoot = Join-Path $rootDir 'checklists'
+
+    $needState = -not (Test-Path $statePath)
+    $localPdfs = if (Test-Path $dstChkRoot -PathType Container) {
+      @(Get-ChildItem $dstChkRoot -Filter '*.pdf' -Recurse -File -ErrorAction SilentlyContinue)
+    } else { @() }
+    $needChecklists = ($localPdfs.Count -eq 0) -and (-not (Test-Path $chkMarker))
+
+    if (-not $needState -and -not $needChecklists) { return $null }
 
     $tier1Bases = @()
     $p1 = Split-Path -Parent $rootDir
@@ -170,41 +180,62 @@ function Import-LegacySiblingData {
       [Environment]::GetFolderPath('Desktop')
     ) | Where-Object { $_ -and (Test-Path $_) }
 
-    $best = Find-BestLegacyFolder $tier1Bases
-    if (-not $best) { $best = Find-BestLegacyFolder $tier2Bases }
-    if (-not $best) { return $null }
+    $tier1 = @(Find-LegacyFolders $tier1Bases)
+    $tier2 = $null
 
-    $importedSomething = $false
-    if ($best.HasState) {
-      New-Item -ItemType Directory -Force $dataDir | Out-Null
-      $raw = [IO.File]::ReadAllText((Join-Path $best.Path 'data\state.json'), [Text.Encoding]::UTF8).Trim()
-      if ($raw -match '"stamp"\s*:\s*(\d+)') {
-        $stVal = 0L
-        [long]::TryParse($Matches[1], [ref]$stVal) | Out-Null
-        if ($stVal -le 1794585000000L) {
-          $raw = [Regex]::Replace($raw, '"stamp"\s*:\s*\d+', '"stamp":1794585000001', 1)
-        }
+    $sources = New-Object System.Collections.Generic.List[string]
+
+    if ($needState) {
+      $bestState = $tier1 | Where-Object { $_.HasState } | Sort-Object -Property StateTime -Descending | Select-Object -First 1
+      if (-not $bestState) {
+        if ($null -eq $tier2) { $tier2 = @(Find-LegacyFolders $tier2Bases) }
+        $bestState = $tier2 | Where-Object { $_.HasState } | Sort-Object -Property StateTime -Descending | Select-Object -First 1
       }
-      [IO.File]::WriteAllText($statePath, $raw, (New-Object Text.UTF8Encoding($false)))
-      $importedSomething = $true
-    }
-    if ($best.Pdfs -and $best.Pdfs.Count -gt 0) {
-      $dstChkRoot = Join-Path $rootDir 'checklists'
-      New-Item -ItemType Directory -Force $dstChkRoot | Out-Null
-      foreach ($pdf in $best.Pdfs) {
-        if ($pdf.FullName.StartsWith($best.ChkRoot, [StringComparison]::OrdinalIgnoreCase)) {
-          $rel = $pdf.FullName.Substring($best.ChkRoot.Length)
-          $dstPdf = Join-Path $dstChkRoot $rel
-          if (-not (Test-Path $dstPdf)) {
-            $parent = Split-Path -Parent $dstPdf
-            if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
-            [IO.File]::Copy($pdf.FullName, $dstPdf, $false)
-            $importedSomething = $true
+      if ($bestState) {
+        New-Item -ItemType Directory -Force $dataDir | Out-Null
+        $raw = [IO.File]::ReadAllText((Join-Path $bestState.Path 'data\state.json'), [Text.Encoding]::UTF8).Trim()
+        if ($raw -match '"stamp"\s*:\s*(\d+)') {
+          $stVal = 0L
+          [long]::TryParse($Matches[1], [ref]$stVal) | Out-Null
+          if ($stVal -le 1794585000000L) {
+            $raw = [Regex]::Replace($raw, '"stamp"\s*:\s*\d+', '"stamp":1794585000001', 1)
           }
         }
+        [IO.File]::WriteAllText($statePath, $raw, (New-Object Text.UTF8Encoding($false)))
+        if (-not $sources.Contains($bestState.Path)) { $sources.Add($bestState.Path) }
       }
     }
-    if ($importedSomething) { return $best.Path }
+
+    if ($needChecklists) {
+      $bestChk = $tier1 | Where-Object { $_.Pdfs -and $_.Pdfs.Count -gt 0 } | Sort-Object -Property PdfTime -Descending | Select-Object -First 1
+      if (-not $bestChk) {
+        if ($null -eq $tier2) { $tier2 = @(Find-LegacyFolders $tier2Bases) }
+        $bestChk = $tier2 | Where-Object { $_.Pdfs -and $_.Pdfs.Count -gt 0 } | Sort-Object -Property PdfTime -Descending | Select-Object -First 1
+      }
+      if ($bestChk) {
+        New-Item -ItemType Directory -Force $dstChkRoot | Out-Null
+        $copied = 0
+        foreach ($pdf in $bestChk.Pdfs) {
+          if ($pdf.FullName.StartsWith($bestChk.ChkRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            $rel = $pdf.FullName.Substring($bestChk.ChkRoot.Length)
+            $dstPdf = Join-Path $dstChkRoot $rel
+            if (-not (Test-Path $dstPdf)) {
+              $parent = Split-Path -Parent $dstPdf
+              if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
+              [IO.File]::Copy($pdf.FullName, $dstPdf, $false)
+              $copied++
+            }
+          }
+        }
+        if ($copied -gt 0) {
+          New-Item -ItemType Directory -Force $dataDir | Out-Null
+          [IO.File]::WriteAllText($chkMarker, (Get-Date).ToUniversalTime().ToString('o'), (New-Object Text.UTF8Encoding($false)))
+          if (-not $sources.Contains($bestChk.Path)) { $sources.Add($bestChk.Path) }
+        }
+      }
+    }
+
+    if ($sources.Count -gt 0) { return ($sources -join ', ') }
   } catch {}
   return $null
 }
@@ -434,6 +465,10 @@ function Apply-OtaZip([string]$bundleUrl, [string]$expectedSha) {
   }
 }
 
+# Run legacy folder migration & checklist sync BEFORE listener binding so re-clicking Start-EFB.bat while running still imports new PDFs
+$migratedFrom = Import-LegacySiblingData
+Sync-ChecklistFolder
+
 # Start TCP listener (or open browser if already running)
 $localIp = Get-LocalIp
 $desktopUrl = "http://localhost:$Port/"
@@ -451,6 +486,9 @@ try {
   } catch {}
   if ($already) {
     Write-Host "Virtual EFB Companion Server is already running on Port $Port." -ForegroundColor Green
+    if ($migratedFrom) {
+      Write-Host "Imported saved data from: $migratedFrom (safe to delete old folder)" -ForegroundColor Green
+    }
     if (-not $NoBrowser) { Start-Process $desktopUrl }
     Start-Sleep -Seconds 1
     exit 0
@@ -458,8 +496,6 @@ try {
   Write-Host "Could not start server on Port ${Port}: $($_.Exception.Message)" -ForegroundColor Red
   exit 1
 }
-
-$migratedFrom = Import-LegacySiblingData
 
 Write-Host '=================================================================' -ForegroundColor Cyan
 Write-Host '           VIRTUAL EFB - PC & TABLET COMPANION SERVER            ' -ForegroundColor Cyan
@@ -484,7 +520,6 @@ Write-Host '  (Keep this window open while flying to sync checklists)' -Foregrou
 Write-Host '  Close this window or press Ctrl+C to stop the server.' -ForegroundColor Cyan
 Write-Host '=================================================================' -ForegroundColor Cyan
 
-Sync-ChecklistFolder
 if (-not $NoBrowser) {
   try { Start-Process $desktopUrl } catch {}
 }

@@ -48,8 +48,7 @@ try {
     if ((Get-Item $src).PSIsContainer) {
       Get-ChildItem $src -Recurse -File | ForEach-Object {
         $rel = $_.FullName.Substring($projRoot.Length).Replace('\', '/')
-        # Never bundle user state.json into release downloads
-        if ($rel -ieq 'data/state.json') { return }
+        if ($rel -ieq 'data/state.json' -or $rel -ieq 'data/.checklists-migrated') { return }
         $entry = $zip.CreateEntry("$FolderName/$rel", [System.IO.Compression.CompressionLevel]::Optimal)
         $bytes = [IO.File]::ReadAllBytes($_.FullName)
         $s = $entry.Open(); $s.Write($bytes, 0, $bytes.Length); $s.Dispose()
@@ -57,7 +56,7 @@ try {
       }
     } else {
       $rel = (Resolve-Path $src).Path.Substring($projRoot.Length).Replace('\', '/')
-      if ($rel -ieq 'data/state.json') { continue }
+      if ($rel -ieq 'data/state.json' -or $rel -ieq 'data/.checklists-migrated') { continue }
       $entry = $zip.CreateEntry("$FolderName/$rel", [System.IO.Compression.CompressionLevel]::Optimal)
       $bytes = [IO.File]::ReadAllBytes($src)
       $s = $entry.Open(); $s.Write($bytes, 0, $bytes.Length); $s.Dispose()
