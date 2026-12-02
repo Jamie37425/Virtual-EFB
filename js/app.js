@@ -8,23 +8,25 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.3.0';
+  const VERSION = '2.5.0';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
+  const DEFAULT_OTA_URL = 'https://github.com/Jamie37425/Virtual-EFB/releases/latest/download';
   const DEFAULT_STAMP = 1794585000000;
   const LS_APPS = 'efb.apps.v1';
   const LS_SETTINGS = 'efb.settings.v1';
   const LS_STAMP = 'efb.stamp.v1';
   const LS_DIRTY = 'efb.dirty.v1';
-  const NEW_BUILTINS = ['notes'];
+  const NEW_BUILTINS = ['notes', 'ofp', 'vatradar', 'vpilot'];
+  const REMOVED_BUILTINS = [];
 
   const COLORS = [
     '#0a9fd6', '#2563eb', '#1e3a8a', '#0d9488', '#16a34a',
     '#d97706', '#dc2626', '#c026d3', '#7c3aed', '#475569',
   ];
 
-  const DEFAULT_APPS = [{"id":"chk","name":"Checklists","type":"url","url":"apps/checklist.html","icon":"☑","color":"#16a34a","mode":"embed"},{"id":"notes","name":"Notes","type":"url","url":"apps/notes.html","icon":"📝","color":"#ffb300","mode":"embed"},{"id":"calc","name":"Wind & Conv","type":"url","url":"apps/calc.html","icon":"🧭","color":"#0a9fd6","mode":"embed"},{"id":"windy","name":"Windy","type":"url","url":"apps/windy.html","icon":"🌀","color":"#7c3aed","mode":"embed","embedOk":true}];
+  const DEFAULT_APPS = [{"id":"ofp","name":"Flight Plan","type":"url","url":"apps/ofp.html","icon":"📋","color":"#2563eb","mode":"embed"},{"id":"chk","name":"Checklists","type":"url","url":"apps/checklist.html","icon":"☑","color":"#16a34a","mode":"embed"},{"id":"notes","name":"Notes","type":"url","url":"apps/notes.html","icon":"📝","color":"#ffb300","mode":"embed"},{"id":"calc","name":"Wind & Conv","type":"url","url":"apps/calc.html","icon":"🧭","color":"#0a9fd6","mode":"embed"},{"id":"vpilot","name":"vPilot","type":"url","url":"http://{SIM_PC}:8085/","icon":"🎧","color":"#0891b2","mode":"embed","embedOk":true},{"id":"vatradar","name":"VATSIM Radar","type":"url","url":"https://vatsim-radar.com/","icon":"📡","color":"#0d9488","mode":"embed","pcExternal":true},{"id":"windy","name":"Windy","type":"url","url":"apps/windy.html","icon":"🌀","color":"#7c3aed","mode":"embed","embedOk":true}];
 
-  const DEFAULT_SETTINGS = {"simbriefId":"","callsign":"","dim":0,"wake":true,"seconds":false,"dismissedBuiltins":[]};
+  const DEFAULT_SETTINGS = {"simbriefId":"","callsign":"","dim":0,"iconSize":60,"bg":"default","bgImg":"","customBgs":[],"wake":true,"seconds":false,"dismissedBuiltins":[]};
 
   /* ---------------- tiny IndexedDB key/value store (for HTML files) ---------------- */
   const idb = (() => {
@@ -132,7 +134,7 @@
 
   /* ---------------- state ---------------- */
   const savedStamp = +(localStorage.getItem(LS_STAMP) || 0);
-  const useDefaults = DEFAULT_STAMP > savedStamp;
+  const useDefaults = !localStorage.getItem(LS_APPS) && DEFAULT_STAMP > savedStamp;
   let apps = (!useDefaults && loadJSON(LS_APPS, null)) || clone(DEFAULT_APPS);
   let settings = Object.assign({}, DEFAULT_SETTINGS, useDefaults ? {} : loadJSON(LS_SETTINGS, {}));
   if (useDefaults) {
@@ -208,6 +210,9 @@
   function ensureBuiltinApps() {
     const dismissed = Array.isArray(settings.dismissedBuiltins) ? settings.dismissedBuiltins : [];
     let changed = false;
+    const beforeLen = apps.length;
+    apps = apps.filter((a) => !REMOVED_BUILTINS.includes(a.id));
+    if (apps.length !== beforeLen) changed = true;
     for (const id of NEW_BUILTINS) {
       if (dismissed.includes(id)) continue;
       const def = DEFAULT_APPS.find((a) => a.id === id);
@@ -278,6 +283,7 @@
 
   /* ================= HOME GRID ================= */
   const grid = $('grid');
+  let draggingAppId = null, dragGhost = null, dragMoved = false, dragStartX = 0, dragStartY = 0;
 
   function renderGrid() {
     grid.textContent = '';
@@ -309,31 +315,106 @@
       const ed = document.createElement('div');
       ed.className = 'tile-edit';
       ed.innerHTML =
-        `<button data-act="left" title="Move left" ${i === 0 ? 'disabled' : ''}>◀</button>` +
-        `<button data-act="edit" title="Edit">✎</button>` +
-        `<button data-act="right" title="Move right" ${i === apps.length - 1 ? 'disabled' : ''}>▶</button>` +
-        `<button data-act="del" class="del" title="Delete">✕</button>`;
+        `<button data-act="edit" title="Edit app">✎</button>` +
+        `<button data-act="del" class="del" title="Delete app">✕</button>`;
+
+      if (draggingAppId === app.id) tile.classList.add('drag-placeholder');
 
       tile.append(icon, name, meta, ed);
       grid.appendChild(tile);
     });
   }
 
-  // tap / long-press handling on tiles
+  // tap / long-press + touch drag-and-drop reordering on tiles
   let pressTimer = null, longPressed = false;
+
+  function cleanupTileDrag(commit = false) {
+    if (dragGhost) { dragGhost.remove(); dragGhost = null; }
+    const wasDragging = !!draggingAppId && dragMoved;
+    draggingAppId = null;
+    dragMoved = false;
+    if (wasDragging) {
+      if (commit) saveApps();
+      renderGrid();
+    } else {
+      grid.querySelectorAll('.drag-placeholder').forEach((el) => el.classList.remove('drag-placeholder'));
+    }
+  }
+
   grid.addEventListener('pointerdown', (e) => {
     const tile = e.target.closest('.tile');
-    if (!tile || editing) return;
-    longPressed = false;
-    pressTimer = setTimeout(() => {
-      longPressed = true;
-      editing = true;
-      renderGrid();
-      if (navigator.vibrate) navigator.vibrate(30);
-    }, 650);
+    if (!tile) return;
+    if (!editing) {
+      longPressed = false;
+      pressTimer = setTimeout(() => {
+        longPressed = true;
+        editing = true;
+        renderGrid();
+        if (navigator.vibrate) navigator.vibrate(30);
+      }, 650);
+      return;
+    }
+    // In edit mode: allow dragging unless tapping Edit / Delete buttons
+    if (e.target.closest('button')) return;
+    const app = findApp(tile.dataset.id);
+    if (!app) return;
+    draggingAppId = app.id;
+    dragMoved = false;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    try { grid.setPointerCapture(e.pointerId); } catch {}
   });
-  ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) =>
-    grid.addEventListener(ev, () => clearTimeout(pressTimer)));
+
+  grid.addEventListener('pointermove', (e) => {
+    if (!draggingAppId) return;
+    if (!dragMoved && Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY) > 8) {
+      dragMoved = true;
+      const app = findApp(draggingAppId);
+      if (app) {
+        dragGhost = document.createElement('div');
+        dragGhost.className = 'tile-drag-ghost';
+        const gIcon = document.createElement('div');
+        gIcon.className = 'tile-icon';
+        renderIcon(gIcon, app);
+        const gName = document.createElement('div');
+        gName.className = 'tile-name';
+        gName.textContent = app.name;
+        dragGhost.append(gIcon, gName);
+        document.body.appendChild(dragGhost);
+      }
+      renderGrid();
+    }
+    if (!dragMoved) return;
+    e.preventDefault();
+    if (dragGhost) {
+      dragGhost.style.left = e.clientX + 'px';
+      dragGhost.style.top = e.clientY + 'px';
+    }
+    const overTile = document.elementFromPoint(e.clientX, e.clientY)?.closest('.tile');
+    if (overTile && overTile.dataset.id && overTile.dataset.id !== draggingAppId) {
+      const fromIdx = apps.findIndex((a) => a.id === draggingAppId);
+      const toIdx = apps.findIndex((a) => a.id === overTile.dataset.id);
+      if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+        const [movedApp] = apps.splice(fromIdx, 1);
+        apps.splice(toIdx, 0, movedApp);
+        renderGrid();
+      }
+    }
+  });
+
+  grid.addEventListener('pointerup', () => {
+    clearTimeout(pressTimer);
+    if (draggingAppId) {
+      const didDrag = dragMoved;
+      cleanupTileDrag(true);
+      if (didDrag) longPressed = true; // suppress click right after drop
+    }
+  });
+  ['pointercancel', 'pointerleave'].forEach((ev) =>
+    grid.addEventListener(ev, () => {
+      clearTimeout(pressTimer);
+      if (ev === 'pointercancel' && draggingAppId) cleanupTileDrag(true);
+    }));
   grid.addEventListener('contextmenu', (e) => e.preventDefault());
 
   grid.addEventListener('click', (e) => {
@@ -347,10 +428,7 @@
 
     if (!editing) { launch(app); return; }
 
-    const i = apps.indexOf(app);
-    if (act === 'left' && i > 0) { [apps[i - 1], apps[i]] = [apps[i], apps[i - 1]]; saveApps(); renderGrid(); }
-    else if (act === 'right' && i < apps.length - 1) { [apps[i + 1], apps[i]] = [apps[i], apps[i + 1]]; saveApps(); renderGrid(); }
-    else if (act === 'del') deleteApp(app);
+    if (act === 'del') deleteApp(app);
     else openEditor(app);
   });
   grid.addEventListener('keydown', (e) => {
@@ -364,7 +442,17 @@
   const frames = $('frames');
 
   async function launch(app) {
-    if (app.mode === 'external') { openExternal(app); return; }
+    if (NATIVE && app.type === 'url' && String(app.url || '').includes('{SIM_PC}') && !getPcHost()) {
+      toast(`Searching Wi-Fi for Simulator PC...`, 4000);
+      const foundIp = await autoDiscoverPcIp(true);
+      if (!foundIp) {
+        toast(`Could not auto-find PC — enter your Simulator PC IP in Settings`, 3500);
+        $('btnSettings')?.click();
+        return;
+      }
+      toast(`Connected to Simulator PC (${foundIp})`);
+    }
+    if (app.mode === 'external' || (!NATIVE && app.pcExternal)) { openExternal(app); return; }
     if (running.has(app.id)) { activate(app.id); return; }
 
     let src, blobUrl = null;
@@ -416,10 +504,34 @@
         window.EFBNative.setOrb(true);
       }
     }
-    renderIcon($('abIcon'), app);
-    $('abTitle').textContent = app.name;
+    renderRunningTabs();
     if ($('embedHint').dataset.app !== id) hideHint();
     renderDock();
+  }
+
+  function renderRunningTabs() {
+    const wrap = $('sbRunningTabs');
+    if (!wrap) return;
+    wrap.textContent = '';
+    for (const id of running.keys()) {
+      const a = findApp(id);
+      if (!a) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sb-run-tab' + (id === activeId ? ' active' : '');
+      btn.title = `Switch to ${a.name}`;
+      const ic = document.createElement('span');
+      ic.className = 'ab-icon';
+      renderIcon(ic, a);
+      const tl = document.createElement('span');
+      tl.className = 'ab-title';
+      tl.textContent = a.name;
+      btn.append(ic, tl);
+      btn.addEventListener('click', () => {
+        if (id !== activeId) activate(id);
+      });
+      wrap.appendChild(btn);
+    }
   }
 
   function goHome() {
@@ -447,6 +559,7 @@
       const others = [...running.keys()];
       if (others.length) activate(others[others.length - 1]); else goHome();
     } else {
+      renderRunningTabs();
       renderDock();
     }
     renderGrid();
@@ -731,6 +844,8 @@
     $('sSimbriefId').value = settings.simbriefId || '';
     $('simbriefStatus').textContent = settings.callsign ? `Active Callsign: ${settings.callsign}` : '';
     $('sDim').value = settings.dim;
+    if ($('sIconSize')) $('sIconSize').value = Math.min(108, Math.max(44, +(settings.iconSize || 60)));
+    if ($('sIconSizeVal')) $('sIconSizeVal').textContent = Math.min(108, Math.max(44, +(settings.iconSize || 60))) + 'px';
     $('sWake').checked = settings.wake;
     $('sSeconds').checked = settings.seconds;
     $('sWake').disabled = !NATIVE && !('wakeLock' in navigator);
@@ -744,6 +859,7 @@
       }
     }).catch(() => {});
     updatePcConnectionUI(false);
+    refreshOtaUI();
     sdlg.showModal();
   });
 
@@ -757,8 +873,10 @@
       ipInput.value = pcBase.replace(/^https?:\/\//i, '').replace(/\/$/, '');
     }
 
+    const pcRow = $('pcConnectRow') || (ipInput && ipInput.closest('.sb-id-row'));
     if (!NATIVE && location.protocol.startsWith('http')) {
-      // Running on PC browser
+      // Running on PC browser: hide unused IP input & CONNECT button
+      if (pcRow) pcRow.hidden = true;
       try {
         const r = await fetch('api/info?t=' + Date.now(), { cache: 'no-store' });
         if (r.ok) {
@@ -771,6 +889,8 @@
           }
         }
       } catch {}
+    } else if (pcRow) {
+      pcRow.hidden = false;
     }
 
     let currentVal = ipInput.value.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '');
@@ -829,12 +949,406 @@
       updatePcConnectionUI(true);
     });
   }
+
+  let discoveringPc = null;
+  async function getWebRtcSubnetHint() {
+    if (typeof RTCPeerConnection === 'undefined') return '';
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      setTimeout(() => finish(''), 500);
+      try {
+        const pc = new RTCPeerConnection({ iceServers: [] });
+        pc.createDataChannel('d');
+        pc.onicecandidate = (e) => {
+          const cand = e?.candidate?.candidate || '';
+          const m = cand.match(/\b((?:192\.168|10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3})\.\d{1,3}\b/);
+          if (m) { try { pc.close(); } catch {} finish(m[1]); }
+        };
+        pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => finish(''));
+      } catch { finish(''); }
+    });
+  }
+
+  async function probePcCandidate(ip, timeoutMs = 650) {
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), timeoutMs);
+    try {
+      // Check EFB companion server (:8088) or vPilot Dashboard (:8085)
+      const p8088 = fetch(`http://${ip}:8088/api/info`, { signal: ctl.signal, cache: 'no-store' })
+        .then((r) => (r.ok ? ip : Promise.reject()));
+      const p8085 = fetch(`http://${ip}:8085/`, { mode: 'no-cors', signal: ctl.signal, cache: 'no-store' })
+        .then(() => ip);
+      const winner = await Promise.any([p8088, p8085]);
+      clearTimeout(tm);
+      return winner;
+    } catch {
+      clearTimeout(tm);
+      return '';
+    }
+  }
+
+  async function autoDiscoverPcIp(silent = false) {
+    if (discoveringPc) return discoveringPc;
+    discoveringPc = (async () => {
+      const btn = $('btnAutoFindPc');
+      const statusEl = $('pcIpStatus');
+      if (btn) { btn.disabled = true; btn.textContent = '...'; }
+      if (!silent && statusEl) { statusEl.style.color = 'var(--dim)'; statusEl.textContent = 'Scanning Wi-Fi for Simulator PC (EFB :8088 / vPilot :8085)...'; }
+
+      let found = '';
+      // 1. Fast native /24 subnet scanner if supported by installed APK
+      if (NATIVE && typeof window.EFBNative.discoverSimPcAsync === 'function') {
+        found = await new Promise((resolve) => {
+          const t = setTimeout(() => resolve(''), 4500);
+          window.__onPcDiscovered = (ip) => { clearTimeout(t); resolve(ip || ''); };
+          try { window.EFBNative.discoverSimPcAsync(); } catch { clearTimeout(t); resolve(''); }
+        });
+      }
+
+      // 2. Fallback pure-JS parallel subnet scan (works on OTA-updated v2.4 APKs)
+      if (!found) {
+        const hint = await getWebRtcSubnetHint();
+        const subnets = [...new Set([hint, '192.168.1', '192.168.0', '192.168.50', '10.0.0'].filter(Boolean))];
+        for (const sub of subnets) {
+          if (found) break;
+          const batchSize = 42;
+          for (let start = 1; start <= 254 && !found; start += batchSize) {
+            const ips = [];
+            for (let h = start; h < start + batchSize && h <= 254; h++) ips.push(`${sub}.${h}`);
+            const results = await Promise.all(ips.map((ip) => probePcCandidate(ip, 600)));
+            found = results.find(Boolean) || '';
+          }
+        }
+      }
+
+      if (btn) { btn.disabled = false; btn.textContent = 'AUTO'; }
+
+      if (found) {
+        localStorage.setItem('efb.pcBase', `http://${found}:8088`);
+        if ($('sPcIp')) $('sPcIp').value = `${found}:8088`;
+        if (statusEl) statusEl.innerHTML = `<span style="color:var(--green)">✓ Auto-detected Simulator PC: <b>${found}</b></span>`;
+        if (!silent) toast(`Found Simulator PC at ${found}`);
+        syncWithServer();
+        return found;
+      }
+
+      if (!silent && statusEl) {
+        statusEl.style.color = 'var(--amber)';
+        statusEl.textContent = 'Could not auto-detect PC on Wi-Fi. Make sure Start-EFB.bat or vPilot is running, or type your PC IP manually.';
+      }
+      return '';
+    })().finally(() => { discoveringPc = null; });
+    return discoveringPc;
+  }
+
+  if ($('btnAutoFindPc')) {
+    $('btnAutoFindPc').addEventListener('click', () => autoDiscoverPcIp(false));
+  }
   if ($('sPcIp')) {
     $('sPcIp').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         $('btnConnectPc').click();
       }
+    });
+  }
+
+  /* ---------------- OTA APP UPDATES (Tablet + PC) ---------------- */
+  let pendingOta = null;
+
+  function compareSemver(a, b) {
+    if (String(a || '').toLowerCase() === String(b || '').toLowerCase()) return 0;
+    const pa = String(a || '').split('-')[0].split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || '').split('-')[0].split('.').map((x) => parseInt(x, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const na = pa[i] || 0, nb = pb[i] || 0;
+      if (na !== nb) return na > nb ? 1 : -1;
+    }
+    const aPre = String(a || '').includes('-');
+    const bPre = String(b || '').includes('-');
+    if (aPre && !bPre) return -1;
+    if (!aPre && bPre) return 1;
+    return String(a || '').localeCompare(String(b || ''));
+  }
+
+  function getNativeOtaInfo() {
+    if (!NATIVE || typeof window.EFBNative.otaInfo !== 'function') return null;
+    try { return JSON.parse(window.EFBNative.otaInfo()); } catch { return null; }
+  }
+
+  function getOtaUrl() {
+    try { localStorage.removeItem('efb.otaUrl.v1'); } catch {}
+    return DEFAULT_OTA_URL;
+  }
+
+  function refreshOtaUI() {
+    const verLine = $('otaVersionLine');
+    const btnRollback = $('btnOtaRollback');
+    if (!verLine) return;
+
+    const info = getNativeOtaInfo();
+    if (NATIVE) {
+      if (info) {
+        const mode = info.isOtaActive ? `OTA (${info.activeSource || 'ota'})` : 'Built-in APK';
+        verLine.textContent = `Installed: v${VERSION} · ${mode} · Native API v${info.nativeVersion}`;
+        if (btnRollback) btnRollback.hidden = !info.isOtaActive;
+      } else {
+        verLine.textContent = `Installed: v${VERSION} · Legacy APK (update APK once to enable OTA)`;
+        if (btnRollback) btnRollback.hidden = true;
+      }
+    } else {
+      verLine.textContent = `Installed: v${VERSION} · PC Companion Server`;
+      if (btnRollback) btnRollback.hidden = true;
+    }
+  }
+
+  async function checkForOtaUpdate(silent = false) {
+    const statusEl = $('otaStatus');
+    const btnCheck = $('btnCheckOta');
+    const btnInstall = $('btnInstallOta');
+    const baseUrl = getOtaUrl();
+
+    if (btnCheck && !silent) { btnCheck.disabled = true; btnCheck.textContent = 'CHECKING...'; }
+    if (statusEl && !silent) { statusEl.style.color = 'var(--dim)'; statusEl.textContent = 'Checking GitHub for updates...'; }
+    pendingOta = null;
+    if (btnInstall) btnInstall.hidden = true;
+    if ($('btnUpdatePill')) $('btnUpdatePill').hidden = true;
+
+    try {
+      let data;
+      if (NATIVE) {
+        const manifestUrl = /\.json$/i.test(baseUrl) ? baseUrl : `${baseUrl}/ota-manifest.json`;
+        const sep = manifestUrl.includes('?') ? '&' : '?';
+        const raw = window.EFBNative.fetchUrl(`${manifestUrl}${sep}t=${Date.now()}`);
+        if (!raw) throw new Error('Could not reach update server');
+        const m = JSON.parse(raw);
+        const manifestBase = manifestUrl.slice(0, manifestUrl.lastIndexOf('/'));
+        const bFile = m.bundleFile || 'efb-web-bundle.zip';
+        const bundleUrl = /^https?:\/\//i.test(bFile) ? bFile : `${manifestBase}/${bFile.replace(/^\/+/, '')}`;
+        data = {
+          ok: true,
+          currentVersion: VERSION,
+          remoteVersion: m.version || '',
+          updateAvailable: compareSemver(m.version, VERSION) > 0,
+          minNativeVersion: +(m.minNativeVersion || 1),
+          notes: m.notes || '',
+          bundleUrl,
+          bundleSize: +(m.bundleSize || 0),
+          bundleSha256: (m.bundleSha256 || '').toLowerCase(),
+        };
+      } else {
+        const r = await fetch(`api/ota/check?url=${encodeURIComponent(baseUrl)}&t=${Date.now()}`, { cache: 'no-store' });
+        data = await r.json();
+        if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
+      }
+
+      const nativeVer = NATIVE ? (window.EFBNative.version ? window.EFBNative.version() : 1) : 99;
+      if (NATIVE && data.minNativeVersion > nativeVer) {
+        if (statusEl) {
+          statusEl.style.color = 'var(--amber)';
+          statusEl.textContent = `v${data.remoteVersion} requires a newer EFB.apk (native API v${data.minNativeVersion}).`;
+        }
+        if (!silent) toast(`v${data.remoteVersion} requires a new APK`);
+        return;
+      }
+
+      if (data.updateAvailable) {
+        pendingOta = data;
+        const sizeKb = data.bundleSize ? ` (${Math.round(data.bundleSize / 1024)} KB)` : '';
+        const firstNote = data.notes ? String(data.notes).split('\n')[0].replace(/^[•\-*]\s*/, '') : '';
+        const notes = firstNote ? ` · ${firstNote}` : '';
+        if (statusEl) {
+          statusEl.style.color = 'var(--green)';
+          statusEl.textContent = `Update available: v${data.remoteVersion}${sizeKb}${notes}`;
+        }
+        if (btnInstall) {
+          btnInstall.textContent = `INSTALL v${data.remoteVersion}`;
+          btnInstall.hidden = false;
+        }
+        if ($('btnUpdatePill')) {
+          $('btnUpdatePill').textContent = `↑ UPDATE v${data.remoteVersion}`;
+          $('btnUpdatePill').disabled = false;
+          $('btnUpdatePill').hidden = false;
+        }
+        toast(`Update v${data.remoteVersion} available`, 3500);
+      } else {
+        if (!silent && statusEl) {
+          statusEl.style.color = 'var(--green)';
+          statusEl.textContent = `Up to date (v${VERSION}).`;
+        }
+      }
+    } catch (err) {
+      if (!silent && statusEl) {
+        statusEl.style.color = 'var(--red)';
+        statusEl.textContent = `Update check failed: ${err.message || err}`;
+      }
+    } finally {
+      if (btnCheck) { btnCheck.disabled = false; btnCheck.textContent = 'CHECK FOR UPDATES'; }
+      refreshOtaUI();
+    }
+  }
+
+  async function installOtaUpdate() {
+    if (!pendingOta) return;
+    const statusEl = $('otaStatus');
+    const btnInstall = $('btnInstallOta');
+    if (btnInstall) { btnInstall.disabled = true; btnInstall.textContent = 'INSTALLING...'; }
+    if ($('btnUpdatePill')) { $('btnUpdatePill').disabled = true; $('btnUpdatePill').textContent = 'UPDATING...'; }
+
+    if (NATIVE) {
+      if (typeof window.EFBNative.otaInstallZip !== 'function') {
+        if (statusEl) {
+          statusEl.style.color = 'var(--red)';
+          statusEl.textContent = 'This APK does not support OTA yet. Install the v2.4 APK once.';
+        }
+        if (btnInstall) { btnInstall.disabled = false; btnInstall.textContent = 'INSTALL UPDATE'; }
+        return;
+      }
+      const src = /github\.com/i.test(pendingOta.bundleUrl) ? 'github' : 'local';
+      window.EFBNative.otaInstallZip(pendingOta.bundleUrl, pendingOta.bundleSha256, pendingOta.remoteVersion, src);
+      return;
+    }
+
+    // PC Companion Server apply
+    if (statusEl) { statusEl.style.color = 'var(--dim)'; statusEl.textContent = 'Downloading & verifying bundle on PC...'; }
+    try {
+      const r = await fetch('api/ota/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bundleUrl: pendingOta.bundleUrl, sha256: pendingOta.bundleSha256 }),
+      });
+      const res = await r.json();
+      if (!r.ok || !res.ok) throw new Error(res.error || `HTTP ${r.status}`);
+      if (statusEl) {
+        statusEl.style.color = 'var(--green)';
+        statusEl.textContent = `Updated to v${res.version} (${res.filesUpdated} files). Reloading...`;
+      }
+      toast(`Updated to v${res.version} — reloading...`);
+      setTimeout(() => location.reload(), 900);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.color = 'var(--red)';
+        statusEl.textContent = `Install failed: ${err.message || err}`;
+      }
+      if (btnInstall) { btnInstall.disabled = false; btnInstall.textContent = `INSTALL v${pendingOta.remoteVersion}`; }
+      if ($('btnUpdatePill')) { $('btnUpdatePill').disabled = false; $('btnUpdatePill').textContent = `↑ UPDATE v${pendingOta.remoteVersion}`; }
+    }
+  }
+
+  window.onOtaProgress = (ev) => {
+    const statusEl = $('otaStatus');
+    const btnInstall = $('btnInstallOta');
+    if (!ev) return;
+    if (ev.status === 'ready') {
+      if (statusEl) { statusEl.style.color = 'var(--green)'; statusEl.textContent = `${ev.message} · Reloading...`; }
+      toast(ev.message || 'Update installed — reloading...');
+      setTimeout(() => {
+        if (NATIVE && typeof window.EFBNative.reloadShell === 'function') window.EFBNative.reloadShell();
+        else location.reload();
+      }, 900);
+    } else if (ev.status === 'error') {
+      if (statusEl) { statusEl.style.color = 'var(--red)'; statusEl.textContent = `Install failed: ${ev.message}`; }
+      if (btnInstall) { btnInstall.disabled = false; btnInstall.textContent = 'INSTALL UPDATE'; }
+      if ($('btnUpdatePill') && pendingOta) { $('btnUpdatePill').disabled = false; $('btnUpdatePill').textContent = `↑ UPDATE v${pendingOta.remoteVersion}`; }
+      toast(`Update failed: ${ev.message}`, 3500);
+    } else {
+      if (statusEl) { statusEl.style.color = 'var(--dim)'; statusEl.textContent = `${ev.message} (${ev.pct || 0}%)`; }
+      if ($('btnUpdatePill') && !$('btnUpdatePill').hidden) $('btnUpdatePill').textContent = `UPDATING ${ev.pct || 0}%`;
+    }
+  };
+
+  const clDlg = $('changelogDialog');
+
+  function renderChangelogEntries(entries) {
+    const list = $('clList');
+    if (!list) return;
+    list.textContent = '';
+    entries.forEach((en) => {
+      const box = document.createElement('div');
+      box.className = 'cl-entry';
+      const head = document.createElement('div');
+      head.className = 'cl-head';
+      const ver = document.createElement('span');
+      ver.className = 'cl-ver';
+      ver.textContent = 'v' + String(en.version || '').replace(/^v/i, '');
+      if (String(en.version) === VERSION) ver.textContent += ' (INSTALLED)';
+      const dt = document.createElement('span');
+      dt.className = 'cl-date';
+      dt.textContent = en.date || '';
+      head.append(ver, dt);
+      const ul = document.createElement('ul');
+      ul.className = 'cl-items';
+      (en.changes || []).forEach((line) => {
+        const li = document.createElement('li');
+        li.textContent = line;
+        ul.appendChild(li);
+      });
+      box.append(head, ul);
+      list.appendChild(box);
+    });
+  }
+
+  async function openChangelogDialog() {
+    if (!clDlg) return;
+    if ($('clDialogTitle')) $('clDialogTitle').textContent = 'CHANGELOG';
+    if ($('btnClInstall')) $('btnClInstall').hidden = true;
+    const list = $('clList');
+    if (list) list.innerHTML = '<p class="help">Loading changelog...</p>';
+    clDlg.showModal();
+    try {
+      const r = await fetch('js/changelog.json?t=' + Date.now(), { cache: 'no-store' });
+      const entries = await r.json();
+      if (Array.isArray(entries) && entries.length) renderChangelogEntries(entries);
+      else if (list) list.innerHTML = '<p class="help">No changelog entries found.</p>';
+    } catch {
+      if (list) list.innerHTML = '<p class="help">Could not load changelog.</p>';
+    }
+  }
+
+  function openUpdatePromptDialog() {
+    if (!pendingOta) return;
+    if (!clDlg) {
+      if (!confirm(`Update EFB to v${pendingOta.remoteVersion} now?\n\nYour apps, checklists, and settings will be kept.`)) return;
+      installOtaUpdate();
+      return;
+    }
+    if ($('clDialogTitle')) $('clDialogTitle').textContent = `UPDATE AVAILABLE · v${pendingOta.remoteVersion}`;
+    const rawNotes = String(pendingOta.notes || '').trim();
+    const lines = rawNotes
+      ? rawNotes.split(/\r?\n/).map((s) => s.replace(/^[•\-*]\s*/, '').trim()).filter(Boolean)
+      : [`EFB v${pendingOta.remoteVersion} is ready to install.`];
+    const sizeKb = pendingOta.bundleSize ? `${Math.round(pendingOta.bundleSize / 1024)} KB` : '';
+    renderChangelogEntries([{ version: pendingOta.remoteVersion, date: sizeKb, changes: lines }]);
+    if ($('btnClInstall')) {
+      $('btnClInstall').textContent = `INSTALL v${pendingOta.remoteVersion}`;
+      $('btnClInstall').hidden = false;
+    }
+    clDlg.showModal();
+  }
+
+  if ($('btnCheckOta')) $('btnCheckOta').addEventListener('click', () => checkForOtaUpdate(false));
+  if ($('btnChangelog')) $('btnChangelog').addEventListener('click', () => openChangelogDialog());
+  if ($('btnInstallOta')) $('btnInstallOta').addEventListener('click', () => installOtaUpdate());
+  if ($('btnClInstall')) {
+    $('btnClInstall').addEventListener('click', () => {
+      if (clDlg && clDlg.open) clDlg.close();
+      installOtaUpdate();
+    });
+  }
+  if ($('btnUpdatePill')) {
+    $('btnUpdatePill').addEventListener('click', () => openUpdatePromptDialog());
+  }
+  if ($('btnOtaRollback')) {
+    $('btnOtaRollback').addEventListener('click', () => {
+      if (!confirm('Revert to the built-in APK version? Your apps, checklists, and settings will be kept.')) return;
+      if (NATIVE && typeof window.EFBNative.otaRollback === 'function') window.EFBNative.otaRollback();
+    });
+  }
+  if ($('sOtaUrl')) {
+    $('sOtaUrl').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); $('btnCheckOta').click(); }
     });
   }
 
@@ -937,13 +1451,170 @@
     if (settings.simbriefId) fetchSimbriefCallsign(false);
   });
   $('sDim').addEventListener('input', () => { settings.dim = +$('sDim').value; saveSettings(); applySettings(); });
+  if ($('sIconSize')) $('sIconSize').addEventListener('input', () => { settings.iconSize = +$('sIconSize').value; saveSettings(); applySettings(); });
   $('sWake').addEventListener('change', () => { settings.wake = $('sWake').checked; saveSettings(); applyWake(); });
   $('sSeconds').addEventListener('change', () => { settings.seconds = $('sSeconds').checked; saveSettings(); tick(); });
+
+  const BG_PRESETS = ['default', 'oled', 'radar', 'slate', 'dusk'];
+  const MAX_CUSTOM_BGS = 6;
+
+  function compressBgImage(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read image'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Invalid image file'));
+        img.onload = () => {
+          const maxDim = 1024;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(c.toDataURL('image/jpeg', 0.72));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function ensureCustomBgsMigrated() {
+    if (!Array.isArray(settings.customBgs)) settings.customBgs = [];
+    // Migrate v2.4.7 single bgImg into customBgs list
+    if (settings.bgImg && !settings.customBgs.some((b) => b.dataUrl === settings.bgImg)) {
+      const id = 'bg_' + uid();
+      settings.customBgs.push({ id, name: 'PHOTO 1', dataUrl: settings.bgImg });
+      if (settings.bg === 'custom') settings.bg = 'custom:' + id;
+      settings.bgImg = '';
+    }
+  }
+
+  function renderCustomBgSwatches() {
+    const wrap = $('bgSwatches');
+    if (!wrap) return;
+    ensureCustomBgsMigrated();
+    wrap.querySelectorAll('.bg-swatch[data-custom="1"]').forEach((el) => el.remove());
+
+    settings.customBgs.forEach((item, idx) => {
+      const key = 'custom:' + item.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'bg-swatch';
+      btn.dataset.bg = key;
+      btn.dataset.custom = '1';
+
+      const chip = document.createElement('span');
+      chip.className = 'bg-swatch-chip';
+      chip.style.backgroundImage = `url("${item.dataUrl}")`;
+
+      const lbl = document.createElement('span');
+      lbl.textContent = item.name || `PHOTO ${idx + 1}`;
+
+      const del = document.createElement('span');
+      del.className = 'bg-swatch-del';
+      del.textContent = '×';
+      del.title = 'Remove photo';
+      del.addEventListener('click', (e) => {
+        e.stopPropagation();
+        settings.customBgs = settings.customBgs.filter((b) => b.id !== item.id);
+        if (settings.bg === key) settings.bg = 'default';
+        saveSettings();
+        applyBackground();
+        toast('Photo removed');
+      });
+
+      btn.append(chip, lbl, del);
+      btn.addEventListener('click', () => {
+        settings.bg = key;
+        saveSettings();
+        applyBackground();
+        toast(`Background: ${lbl.textContent}`);
+      });
+      wrap.appendChild(btn);
+    });
+  }
+
+  function applyBackground() {
+    ensureCustomBgsMigrated();
+    renderCustomBgSwatches();
+    const cur = settings.bg || 'default';
+    [...BG_PRESETS, 'custom'].forEach((p) => document.body.classList.remove('bg-' + p));
+
+    if (cur.startsWith('custom:')) {
+      const id = cur.slice('custom:'.length);
+      const found = settings.customBgs.find((b) => b.id === id);
+      if (found && found.dataUrl) {
+        document.body.classList.add('bg-custom');
+        document.body.style.backgroundImage = `linear-gradient(rgba(5,11,20,0.42), rgba(5,11,20,0.42)), url("${found.dataUrl}")`;
+      } else {
+        settings.bg = 'default';
+        document.body.classList.add('bg-default');
+        document.body.style.backgroundImage = '';
+      }
+    } else {
+      const preset = BG_PRESETS.includes(cur) ? cur : 'default';
+      document.body.classList.add('bg-' + preset);
+      document.body.style.backgroundImage = '';
+    }
+
+    document.querySelectorAll('#bgSwatches .bg-swatch').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.bg === (settings.bg || 'default'));
+    });
+  }
+
+  document.querySelectorAll('#bgSwatches .bg-swatch').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      settings.bg = btn.dataset.bg || 'default';
+      saveSettings();
+      applyBackground();
+      toast(settings.bg === 'default' ? 'Background: Cockpit Blue (Default)' : `Background: ${btn.textContent.trim()}`);
+    });
+  });
+  if ($('btnBgUpload') && $('bgFile')) {
+    $('btnBgUpload').addEventListener('click', () => $('bgFile').click());
+    $('bgFile').addEventListener('change', async () => {
+      const f = $('bgFile').files[0];
+      $('bgFile').value = '';
+      if (!f) return;
+      try {
+        ensureCustomBgsMigrated();
+        if (settings.customBgs.length >= MAX_CUSTOM_BGS) {
+          toast(`Max ${MAX_CUSTOM_BGS} saved photos — remove one with × first`, 3000);
+          return;
+        }
+        toast('Processing background image...');
+        const dataUrl = await compressBgImage(f);
+        const id = 'bg_' + uid();
+        const baseName = (f.name || '').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9 ]+/g, ' ').trim().toUpperCase().slice(0, 10) || `PHOTO ${settings.customBgs.length + 1}`;
+        settings.customBgs.push({ id, name: baseName, dataUrl });
+        settings.bg = 'custom:' + id;
+        settings.bgImg = '';
+        saveSettings();
+        applyBackground();
+        toast('Photo saved & synced');
+      } catch (err) {
+        toast(err.message || 'Could not load image');
+      }
+    });
+  }
 
   function applySettings() {
     if ($('sSimbriefId')) $('sSimbriefId').value = settings.simbriefId || '';
     $('sbCallsign').textContent = settings.callsign || '';
     $('dimmer').style.opacity = settings.dim / 100;
+    const iconSz = Math.min(108, Math.max(44, +(settings.iconSize || 60)));
+    document.documentElement.style.setProperty('--icon-size', iconSz + 'px');
+    if ($('sIconSize')) $('sIconSize').value = iconSz;
+    if ($('sIconSizeVal')) $('sIconSizeVal').textContent = iconSz + 'px';
+    applyBackground();
   }
 
   // export / import / reset
@@ -1054,9 +1725,18 @@
       applySettings();
     }
   });
+  if (NATIVE && typeof window.EFBNative.confirmOtaBoot === 'function') {
+    try { window.EFBNative.confirmOtaBoot(); } catch {}
+  }
+  if (getOtaUrl()) {
+    setTimeout(() => checkForOtaUpdate(true), 2500);
+  }
   if (ensureBuiltinApps()) saveApps();
   applySettings();
   syncWithServer();
+  if (NATIVE && !localStorage.getItem('efb.pcBase')) {
+    setTimeout(() => autoDiscoverPcIp(true), 1200);
+  }
   window.addEventListener('focus', syncWithServer);
   if (!NATIVE && location.protocol.startsWith('http')) {
     fetch('api/info?t=' + Date.now(), { cache: 'no-store' })

@@ -2,7 +2,15 @@
 
 An open-source Electronic Flight Bag designed for flight simulator enthusiasts (Microsoft Flight Simulator, X-Plane, Prepar3D).
 
-Virtual EFB runs as a **standalone, full-screen Android tablet application** paired with a lightweight **PC companion server** that automatically syncs your custom apps, settings, and aircraft `.pdf` checklists two-way over your local home Wi-Fi.
+Virtual EFB runs as a **standalone, full-screen Android tablet & phone application** paired with a lightweight **PC companion server** that automatically syncs your custom apps, settings, backgrounds, and aircraft `.pdf` checklists two-way over your local home Wi-Fi.
+
+> [!IMPORTANT]
+> **Upgrading from v2.3 or Earlier — Please Uninstall Your Current App First, Then Redownload `EFB.apk`**
+> - **Android Tablet / Phone (One-Time Reinstall)**: Because `v2.5.0` introduces built-in 1-tap Over-The-Air (OTA) updates and a permanent signing key, **you must UNINSTALL your current EFB app first, then download and install the new [`EFB.apk`](../../releases/latest/download/EFB.apk)**.
+>   - *Using PC Sync?* All of your custom apps, SimBrief Pilot ID, and `.pdf` checklists on your PC will sync right back to your tablet automatically as soon as you launch `v2.5.0`!
+>   - *Tablet-only (no PC)?* Before uninstalling the old app, open **⚙ Settings → EXPORT APPS** to save a backup file on your device, then tap **IMPORT APPS** after installing the new `EFB.apk`.
+> - **Simulator PC**: Download **[`Virtual-EFB.zip`](../../releases/latest/download/Virtual-EFB.zip)** and extract the new **`Virtual-EFB`** folder (no version number in the folder name — version numbers only appear inside the web browser and Android app). When you run `Start-EFB.bat`, it will **automatically import** your saved apps, settings, and `.pdf` checklists from your old `Virtual-EFB-v2.3` folder!
+> - **After `v2.5.0`**: You will **never need to redownload `EFB.apk` or `Virtual-EFB.zip` again** — all future updates appear as a 1-tap green **`↑ UPDATE`** button directly inside the app and web browser!
 
 ![Virtual EFB Interface](preview.jpg)
 
@@ -12,138 +20,116 @@ Virtual EFB runs as a **standalone, full-screen Android tablet application** pai
 
 ### ✈️ Cockpit Design & Avionics Aesthetic
 * **Cockpit Theme**: Sleek, high-contrast dark cockpit aesthetic utilizing **B612**—the open-source font designed for aircraft cockpit displays.
-* **Status Bar**: Real-time **UTC (Zulu) clock**, live date, battery monitor, night-dimming slider, and screen wake-lock toggle.
+* **Customizable Layout**: Live **App Icon Size** slider (`44px`–`108px`), **5 cockpit background presets** (`Cockpit Blue`, `OLED Black`, `Night Radar`, `Carbon Slate`, `Dusk Horizon`), plus **synced custom background photos** (`+ ADD PHOTO`).
+* **Status Bar & Switcher**: Real-time **UTC (Zulu) clock**, **1-tap Running App Switcher** tabs to jump instantly between open apps, battery monitor, night-dimming slider, screen wake-lock toggle, and a responsive **2-row mobile phone layout**.
+* **1-Tap Over-The-Air (OTA) Updates**: Checks GitHub Releases automatically and displays a green **`↑ UPDATE`** pill in the top bar with a **What's New** preview and built-in **Changelog** viewer.
 
-### ✈️ SimBrief & Navigraph Flight Integration
-* **Callsign Sync**: Enter your **SimBrief Pilot ID** (or username) in the **Settings** (⚙) tab and tap **FETCH** to pull through your active OFP callsign directly into the top-left of the EFB header.
-* **Wind & Conversions Active Flight Banner**: In the **Wind & Conv** app, an active flight banner displays your route (e.g. `EGKK → EIDW`). Tapping the **`↻`** (Refresh) button next to the flight details pulls through your latest SimBrief flight plan, updates your top-left callsign, and automatically imports all Navigraph departure and arrival runway magnetic headings with one-tap `DEP` and `ARR` loading.
+### 📋 Built-In SimBrief OFP PDF Viewer & Flight Integration
+* **Flight Plan (`OFP`) App**: Pulls and renders your full **SimBrief Operational Flight Plan (OFP) PDF** directly inside the EFB with automatic offline caching, **Night Mode** inverted reading, **Zoom / Fit Width**, and **Mark / Clear** fuel & waypoint highlighting.
+* **Callsign & Runway Sync**: Enter your **SimBrief Pilot ID** (or username) in **⚙ Settings** and tap **FETCH** to display your active callsign in the top bar and import departure/arrival runways and Navigraph magnetic headings into **Wind & Conv**.
 
-### 📱 Dedicated Android Tablet Application
-* **Standalone Android APK**: Runs completely full-screen with immersive mode enabled. Includes an AssistiveTouch / iPad-style floating home button that can be freely dragged anywhere on the screen.
-* **Native In-App Browsing**: Embedded web views allow external flight tools to load cleanly without browser chrome or toolbars.
-* **Zero PC Requirement in Cockpit**: All flight tools, cached checklists, and flight calculators run directly on the tablet.
+### 🎧 Built-In vPilot Dashboard, VATSIM Radar & Automatic PC IP Discovery
+* **Automatic Simulator PC IP Discovery**: On Android, Virtual EFB automatically scans your local Wi-Fi subnet to find your Simulator PC running the EFB Companion Server (`:8088`) or a local vPilot web dashboard (`:8085`) — zero manual IP typing required (or tap **AUTO** in Settings anytime).
+* **vPilot & VATSIM Radar Tiles**: Built-in **vPilot** (`http://{SIM_PC}:8085/`) and **VATSIM Radar** tiles work out of the box, and any custom local add-on URL can use `{SIM_PC}` (e.g. `http://{SIM_PC}:8080/`) to track your PC's IP automatically.
 
-### 📋 Interactive Checklists & Local Wi-Fi Sync
-* **Built-in PDF Viewer**: Render multi-page aircraft procedures and checklists with night-mode inverted reading and auto-fit scaling.
-* **Two-Way Local Wi-Fi Sync**: Drop `.pdf` checklists directly into the PC's `checklists/` folder (including aircraft subfolders like `checklists/A320/*.pdf`) and `Virtual-EFB.exe` automatically indexes and syncs them to both `localhost:8088` and your tablet over Wi-Fi.
-* **Offline Caching**: Checklists are automatically cached onto the tablet (with an in-app `✓ X/X OFFLINE` status badge) so they stay saved and open reliably even when your PC is turned off.
-* **Direct Import**: Add PDFs directly from your tablet storage via the `+ PDF` file picker.
+### ☑ Interactive PDF Checklists & Local Wi-Fi Sync
+* **Interactive Markup & Turnaround Reset**: Tap anywhere on a PDF checklist to place green `✓` checkmarks, drag to highlight procedures, and tap **CLEAR** to reset all marks for your next flight leg.
+* **Two-Way Local Wi-Fi Sync & Offline Cache**: Drop `.pdf` checklists into your PC's `checklists/` folder (including aircraft subfolders like `checklists/A320/*.pdf`) and `Start-EFB.bat` automatically indexes and caches them onto your tablet (`✓ X/X OFFLINE`) so they open reliably even when your PC is turned off.
 
-### 📝 Writable Flight Notes / Scratchpad
-* **Handwriting & Stylus Support**: Multi-page ink scratchpad with **Pen**, **Highlighter**, **Eraser**, 6 cockpit ink colors, 3 stroke widths, **Undo/Redo** (including after Clear), **Dark Slate / Light Paper** toggle, and an optional **Stylus-only** palm-rejection mode.
-* **Aviation Page Templates**: Switch per page between **CRAFT / ATIS** clearance sheets, **Lined**, **Grid**, and **Blank** backgrounds.
-* **Offline Auto-Save**: All pages and strokes save automatically on your tablet in IndexedDB for instant offline access.
+### 📝 Writable Flight Notes / Scratchpad + Live VATSIM ATC
+* **Handwriting & Stylus Support**: Multi-page ink scratchpad with **Pen**, **Highlighter**, **Eraser**, 6 cockpit ink colors, 3 stroke widths, **Undo/Redo**, **Dark Slate / Light Paper** toggle, and **Stylus-only** palm-rejection mode.
+* **Aviation Templates & Live ATC Strip**: Switch per page between **CRAFT / ATIS**, **Lined**, **Grid**, and **Blank** sheets, and tap **ATC** to view live online **VATSIM controller frequencies** (`DEL / GND / TWR / APP / CTR`) for your route.
 
-### 🧭 Wind Components, METAR & Live D-ATIS
-* **Runway Wind Vectors**: Enter an ICAO airport code to load runways, calculate headwind, tailwind, and crosswind components, and highlight the optimal runway.
-* **Live VATSIM & Real-World D-ATIS**: Automatically pulls digital ATIS from active VATSIM controllers. When no controller is online, it falls back to real-world Digital ATIS (both Arrival and Departure ATIS) using a native Android bridge that bypasses CORS restrictions. Displays the ATIS issue time, flags 2–6 hour old reports as stale, and hides cached D-ATIS older than 6 hours so it does not conflict with live METARs.
+### 🧭 Wind Components, TOD Calculator, METAR & Live D-ATIS
+* **Runway Wind Vectors**: Enter any ICAO airport code to calculate headwind, tailwind, and crosswind components and highlight the optimal runway.
+* **Top of Descent (TOD) & Crossing V/S Calculator**: Live 3° glidepath Top of Descent distance and required vertical speed (`fpm`) for ATC altitude crossing restrictions.
+* **Live VATSIM ATC, METAR & Real-World D-ATIS**: Displays live VATSIM frequencies and Digital ATIS, falling back to real-world Departure/Arrival D-ATIS via the native Android CORS bridge.
 * **Conversion Tools**: Instant conversions for Fuel (KG, LBS, US Gal, Litres), Weight, Pressure (hPa ↔ inHg), and Distance/Speed.
 
 ---
 
 ## When is the PC Companion Server Needed?
 
-The PC server (`Start-EFB.bat` / `Virtual-EFB.exe`) does **not** need to run continuously while you fly:
-* **First-Time Setup**: Used once to download `EFB.apk` to your tablet over local Wi-Fi and establish the initial connection.
-* **Checklist Syncing**: Only needed when you drop new `.pdf` checklist files into your PC's `checklists/` folder and want to sync them to your tablet. Once opened, all checklists are cached permanently on your tablet.
-* **Two-Way App & Settings Sync**: Add, edit, reorder, or remove custom apps—or update SimBrief/display settings—on either your PC (`http://localhost:8088/`) or your tablet, and changes persist across refreshes and sync automatically when connected (`data/state.json`).
-* **While Flying**: You can safely close the PC server. The Android tablet runs completely standalone in the cockpit.
+The PC server (`Start-EFB.bat`) runs via built-in Windows PowerShell (100% compatible with Windows 10/11 Smart App Control) and does **not** need to run continuously while you fly:
+* **Checklist Syncing**: Needed when you drop new `.pdf` checklist files into your PC's `checklists/` folder and want to sync them to your tablet. Once opened, all checklists stay cached offline on your tablet.
+* **Two-Way App & Settings Sync**: Add, edit, drag-and-drop reorder, or customize apps, icons, and backgrounds on either your PC (`http://localhost:8088/`) or your tablet, and changes sync automatically (`data/state.json`).
+* **While Flying**: You can safely close the PC server window if you aren't syncing new checklists—the Android app runs standalone in the cockpit.
 
 > [!WARNING]
 > **Web Browser Limitations vs. Dedicated Android App**
-> While the EFB can be opened in any desktop web browser (`http://localhost:8088/`), **not all features will work in a web browser**:
-> 1. **Blocked Iframe Embedding**: Many popular flight simulation web services (e.g., Navigraph Charts, live VATSIM radars, flight tracking tools) block embedding inside desktop browser iframes via `X-Frame-Options` and `CSP` security headers. The dedicated Android tablet app runs a custom native view that bypasses frame blocking.
-> 2. **CORS Restrictions**: Real-world Digital ATIS (D-ATIS) and certain flight data feeds are blocked by desktop browser cross-origin (CORS) security policies. The Android app includes a native bridge (`EFBNative`) that bypasses CORS restrictions directly.
-> 3. For full functionality, the standalone Android app (**`EFB.apk`**) is strongly recommended.
+> While the EFB can be opened in any desktop web browser (`http://localhost:8088/`), **not all features work inside a standard desktop browser**:
+> 1. **Blocked Iframe Embedding**: Websites such as VATSIM Radar or Navigraph Charts block desktop browser iframes via `X-Frame-Options` / `CSP` headers (they open in a separate browser tab on PC, whereas the Android app embeds them seamlessly inside the EFB).
+> 2. **CORS Restrictions**: Real-world Digital ATIS (D-ATIS) and certain flight feeds require the Android app's native `EFBNative` bridge.
+> 3. For full cockpit functionality, the standalone Android app (**`EFB.apk`**) is strongly recommended.
 
 ---
 
 ## Quick Start Guide
 
-### Step 1: Set Up the PC Sync Server (For Checklists)
-1. Download this project onto your simulator PC:
-   * Click the green **Code** button at the top of the repository and select **[Download ZIP](../../archive/refs/heads/main.zip)** (or download the **Source code (zip)** from the [Releases](../../releases) tab).
-2. Extract the `.zip` archive anywhere on your PC (e.g., `C:\Virtual-EFB` or in your Documents folder).
-3. Drop your aircraft `.pdf` checklist files directly into the extracted `checklists/` folder (they are indexed automatically).
-4. Double-click **`Start-EFB.bat`** (or **`Virtual-EFB.exe`**):
-   * The EFB web interface will open directly in your browser (`http://localhost:8088/`), and the local Wi-Fi sync server will start in the background.
-   * *(Note: Always launch using `Start-EFB.bat` or `Virtual-EFB.exe` rather than double-clicking `index.html` directly. The server is only required for initial setup, syncing new checklists from your PC, or configuring apps via localhost—once cached, the PC server does not need to stay running while you fly).*
+### Step 1: Set Up the PC Folder (`Virtual-EFB`)
+1. Download **[`Virtual-EFB.zip`](../../releases/latest/download/Virtual-EFB.zip)** from the [Latest Release](../../releases/latest).
+2. Extract the **`Virtual-EFB`** folder anywhere on your PC (for example, `Documents\Virtual-EFB` or `C:\Virtual-EFB`).
+   * *Note: The folder name intentionally has no version number—version numbers are shown inside the web browser and Android app, and future updates happen in-place via the in-app **`↑ UPDATE`** button.*
+   * *Upgrading from v2.3?* Simply run `Start-EFB.bat`—your saved apps, SimBrief ID, and `.pdf` checklists from your old `Virtual-EFB-v2.3` folder are imported automatically!
+3. Drop any aircraft `.pdf` checklists into the `checklists/` folder.
+4. Double-click **`Start-EFB.bat`** to open `http://localhost:8088/` and start the local Wi-Fi sync server.
 
-### Step 2: Install the App on your Android Tablet (Over Local Wi-Fi)
-1. On your Android tablet, open any web browser (Chrome, Samsung Internet, Firefox).
-2. Type your PC's download address directly into the tablet's browser:
-   ```text
-   http://<YOUR-PC-IP>:8088/EFB.apk
-   ```
-   *(For example, if your PC screen shows `192.168.1.50`, type `http://192.168.1.50:8088/EFB.apk`)*.
-3. Your tablet will immediately pull the installer file directly from your PC!
-4. Open the downloaded file using Android's **Package Installer** and tap **Install**.
-   *(If prompted by Android, tap "Allow from this source" or "Install anyway").*
-5. Launch **EFB** from your tablet's home screen.
+### Step 2: Install `EFB.apk` on Your Android Tablet or Phone
+> **Upgrading from v2.3 or earlier?** Remember to **uninstall your existing EFB app first**, then install the new `EFB.apk` below.
 
-*(Alternative: You can also download `EFB.apk` directly from the [Releases](../../releases) tab on GitHub).*
+1. Download **`EFB.apk`** directly on your Android device from **[GitHub Releases](../../releases/latest/download/EFB.apk)** *(or over local Wi-Fi from your PC at `http://<YOUR-PC-IP>:8088/EFB.apk` while `Start-EFB.bat` is running)*.
+2. Open the downloaded **`EFB.apk`** with Android's **Package Installer** and tap **Install** *(tap "Install anyway" if Android Play Protect prompts for an unknown developer)*.
+3. Launch **EFB** from your home screen—it will automatically discover your Simulator PC over Wi-Fi and sync your checklists and settings!
 
-### Step 3: Connect Tablet to PC (One-Time Setup)
-1. In the **EFB** app on your tablet, tap ⚙ **Settings** on the top bar.
-2. Under **Simulator PC Connection**, enter the IP:Port shown on your PC screen (e.g., `192.168.1.50:8088` — or just the IP, which defaults to `:8088`) and tap **CONNECT**.
-3. All checklists from your PC's `checklists/` folder will immediately sync to your tablet over your home Wi-Fi!
-
-### Step 4: Link SimBrief (Optional)
-1. Tap ⚙ **Settings** on the top bar.
-2. In the **SIMBRIEF PILOT ID** field, enter your numeric Pilot ID (or SimBrief username) and tap **FETCH**.
-3. Your active OFP callsign will immediately appear in the top-left of the EFB header.
-4. Open the **Wind & Conv** app and tap the **`↻`** (Refresh) button: it will pull through your current callsign, departure airport, and arrival airport, automatically loading the runways and Navigraph magnetic headings.
+### Step 3: Link SimBrief (Optional)
+1. Tap **⚙ Settings** on the top bar.
+2. Enter your numeric **SimBrief Pilot ID** (or username) and tap **FETCH**.
+3. Open **Flight Plan** to view your full SimBrief OFP PDF, or open **Wind & Conv** and tap **`↻`** to load your active route and Navigraph runway headings.
 
 ---
 
 ## Adding & Customizing Apps
 
 Tap **+ ADD APP** on the top bar of either your tablet or PC (`http://localhost:8088/`):
-* **Web Address**: Enter any flight simulation URL (e.g., Navigraph Charts, VATSIM Radar, Windy, SimBrief, SkyVector).
+* **Web Address**: Enter any flight simulation URL (or use `{SIM_PC}` for local PC tools like `http://{SIM_PC}:8085/`).
 * **HTML File**: Select any single-file HTML web utility saved on your device.
-* **Custom Icons**: Choose from 10 cockpit highlight colors and custom letter/emoji icons or upload an image.
-* **Reorder & Edit**: Long-press any tile (or tap **EDIT**) to move, reconfigure, or delete tiles.
-* **Two-Way Sync**: Changes made on either your PC or your tablet are saved on your PC (`data/state.json`) and automatically sync across refreshes and devices.
+* **Custom Icons & Reordering**: Choose cockpit highlight colors, emoji/letter icons, or upload custom images. Tap **EDIT** (or long-press any tile) and drag tiles directly to reorder them.
 
 ---
 
-## Building the APK from Source
+## Building `EFB.apk` from Source
 
-The repository includes an automated build script that compiles `EFB.apk` using the Android Command-Line Tools without requiring Android Studio:
+The repository includes a dependency-free PowerShell build script that compiles `EFB.apk` using the Android Command-Line Tools without requiring Android Studio or Gradle:
 
-### Prerequisites
-* Windows 10/11
-* Java JDK 17+ (`winget install EclipseAdoptium.Temurin.17.JDK`)
-* Android Command-Line Tools & SDK Platform 34 (`platforms;android-34`, `build-tools;34.0.0`)
-
-### Build Command
-Run from the repository root:
 ```powershell
 powershell -ExecutionPolicy Bypass -File android\build.ps1
 ```
-The compiled, aligned, and signed `EFB.apk` will be output directly to the root directory.
+*(Requires Windows 10/11, JDK 17+, and Android SDK Platform 34 + Build-Tools 34.0.0).*
 
 ---
 
 ## Directory Structure
 
 ```text
-├── EFB.apk                 # Pre-built standalone Android app installer
-├── Virtual-EFB.exe         # Companion web server & Wi-Fi sync engine
-├── Start-EFB.bat           # 1-click launcher for the PC web version & sync server
-├── preview.jpg             # Application interface preview
-├── index.html              # EFB launcher UI (bundled inside the Android app)
-├── css/                    # Cockpit theme styling
-├── js/                     # EFB app state and local sync engine
-├── apps/                   # Bundled utilities (Checklists, Notes, Wind Calc, Windy)
+Virtual-EFB/
+├── Start-EFB.bat           # 1-click launcher for the PC web UI & Wi-Fi sync server
+├── EFB.apk                 # Standalone Android tablet & phone installer
+├── index.html              # EFB launcher shell
+├── css/                    # Cockpit theme, backgrounds & responsive mobile styling
+├── js/                     # EFB app state, Wi-Fi sync, OTA updater & changelog
+├── apps/                   # Built-in Flight Plan (OFP), Checklists, Notes, Wind Calc & Windy
 ├── checklists/             # Drop your aircraft PDF checklists here
-├── data/                   # Runway heading corrections & synced app/settings state (state.json)
+├── data/                   # Runway heading corrections & local synced state (state.json)
 ├── vendor/                 # Bundled runway database & PDF.js library
-├── android/                # Native Android application source & build scripts
-└── tools/                  # Companion server and background sync utilities
+├── android/                # Native Android app source (WebView + OTA + Wi-Fi discovery)
+└── tools/                  # Smart App Control-safe PowerShell server & release packaging scripts
 ```
 
 ---
+
+## Disclaimer
+
+Virtual EFB is an independent, community-built open-source project for **flight simulation use only** (never for real-world aviation). It is not affiliated with, endorsed by, or sponsored by Navigraph, SimBrief, VATSIM, vPilot, Windy, Microsoft, Laminar Research, or any aircraft/avionics manufacturer. Any third-party websites or local simulator dashboards opened within Virtual EFB remain the property of their respective owners.
 
 ## License
 

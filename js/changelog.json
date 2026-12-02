@@ -1,0 +1,28 @@
+[
+  {
+    "version": "2.5.0",
+    "date": "2026-12-02",
+    "changes": [
+      "Added 1-tap Over-The-Air (OTA) updates directly inside the Android app and PC browser with What's New notes & Changelog viewer",
+      "Added built-in Flight Plan (OFP) app: full SimBrief OFP PDF viewer with offline caching, Night Mode, Zoom/Fit, and Mark/Clear highlighting",
+      "Added built-in vPilot Dashboard (http://{SIM_PC}:8085/) and VATSIM Radar tiles",
+      "Added automatic Wi-Fi Simulator PC IP discovery (scans for EFB :8088 and vPilot :8085 automatically + AUTO button in Settings)",
+      "Added Top of Descent (TOD) & ATC Crossing Restriction V/S calculator to Wind & Conv",
+      "Added Live VATSIM ATC frequencies strip to both Wind & Conv and Notes (ATC button)",
+      "Added interactive PDF Checklist markup (tap checkmarks & drag highlights) + CLEAR turnaround reset",
+      "Added 1-tap Running App Switcher tabs in the top bar and smooth touch drag-and-drop tile reordering in EDIT mode",
+      "Added live App Icon Size slider (44px-108px) and customizable EFB backgrounds with synced custom photo swatches",
+      "Improved mobile phone top bar with a responsive 2-row layout",
+      "Switched PC Companion Server to a Windows 10/11 Smart App Control-safe PowerShell server with automatic migration from older Virtual-EFB folders"
+    ]
+  },
+  {
+    "version": "2.3.0",
+    "date": "2026-11-15",
+    "changes": [
+      "Added writable Flight Notes / Scratchpad app with CRAFT/ATIS, Lined, Grid, and Blank templates",
+      "Added SimBrief callsign & Navigraph runway heading import in Wind & Conv",
+      "Added offline checklist PDF caching and two-way PC Wi-Fi sync"
+    ]
+  }
+]

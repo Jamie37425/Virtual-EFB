@@ -1,6 +1,15 @@
-# Android build artifacts and temp files
+# Build & release outputs
 android/build/
+android/efb.keystore
+dist/
+*.apk
 *.idsig
+Virtual-EFB.exe
+
+# Personal / synced user state (never commit to git)
+data/state.json
+
+# Temp & log files
 *.log
 *.tmp
 
