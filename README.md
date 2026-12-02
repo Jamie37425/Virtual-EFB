@@ -31,6 +31,7 @@ Virtual EFB runs **100% standalone as a full-screen Android tablet & phone appli
 ### 🎧 Built-In vPilot Dashboard, VATSIM Radar & Automatic PC IP Discovery
 * **Automatic Simulator PC IP Discovery**: On Android, Virtual EFB automatically scans your local Wi-Fi subnet to find your Simulator PC running a local vPilot web dashboard (`:8085`) or the optional EFB Companion Server (`:8088`) — zero manual IP typing required (or tap **AUTO** in Settings anytime).
 * **vPilot & VATSIM Radar Tiles**: Built-in **vPilot** (`http://{SIM_PC}:8085/`) and **VATSIM Radar** tiles work out of the box, and any custom local add-on URL can use `{SIM_PC}` (e.g. `http://{SIM_PC}:8080/`) to track your PC's IP automatically.
+  * **Download the companion vPilot Tablet Dashboard add-on**: https://flightsim.to/addon/118837/vpilot-tablet-dashboard
 
 ### ☑ Interactive PDF Checklists (On-Device or Optional Wi-Fi Sync)
 * **Direct On-Device Import (`+ PDF`)**: Add `.pdf` checklists directly from your Android phone or tablet storage without needing a PC.
