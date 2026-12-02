@@ -1,4 +1,4 @@
-﻿/* =========================================================
+/* =========================================================
    EFB launcher
    - Apps are websites (URLs) or HTML files stored on the device.
    - Embedded apps run in iframes that stay alive in the background,
@@ -8,7 +8,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.5.2';
+  const VERSION = '2.5.3';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
   const DEFAULT_OTA_URL = 'https://github.com/Jamie37425/Virtual-EFB/releases/latest/download';
   const DEFAULT_STAMP = 1794585000000;
@@ -1009,7 +1009,10 @@
       // 2. Fallback pure-JS parallel subnet scan (works on OTA-updated v2.4 APKs)
       if (!found) {
         const hint = await getWebRtcSubnetHint();
-        const subnets = [...new Set([hint, '192.168.1', '192.168.0', '192.168.50', '10.0.0'].filter(Boolean))];
+        const typedVal = (sPcIp ? sPcIp.value : '').trim();
+        const savedVal = localStorage.getItem('efb.pcBase') || '';
+        const extractPfx = (s) => { const m = String(s).match(/(\d{1,3}\.\d{1,3}\.\d{1,3})/); return m ? m[1] : ''; };
+        const subnets = [...new Set([extractPfx(typedVal), extractPfx(savedVal), hint, '192.168.1', '192.168.0', '192.168.43', '192.168.50', '10.0.0'].filter(Boolean))];
         for (const sub of subnets) {
           if (found) break;
           const batchSize = 42;
@@ -1035,7 +1038,7 @@
 
       if (!silent && statusEl) {
         statusEl.style.color = 'var(--amber)';
-        statusEl.textContent = 'Could not auto-detect PC on Wi-Fi. Make sure Start-EFB.bat or vPilot is running, or type your PC IP manually.';
+        statusEl.textContent = 'Could not auto-detect PC (mobile hotspots hide client IPs on some phones). Type the IP shown on your PC server window and tap CONNECT.';
       }
       return '';
     })().finally(() => { discoveringPc = null; });

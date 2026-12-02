@@ -449,4 +449,7 @@ body.bg-custom .tile-name { text-shadow: 0 1px 4px rgba(0,0,0,0.95), 0 0 8px rgb
   .bg-wm-sub { font-size: 10px; letter-spacing: 4px; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--icon-size, 60px) + 30px), 1fr)); gap: 14px 8px; }
   .row2 { grid-template-columns: 1fr; }
+  .pc-conn-row { flex-wrap: wrap; }
+  .pc-conn-row input { flex: 1 0 100%; min-width: 0; }
+  .pc-conn-row .btn { flex: 1; }
 }

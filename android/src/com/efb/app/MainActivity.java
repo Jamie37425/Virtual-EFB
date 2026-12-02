@@ -779,12 +779,53 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 String foundIp = "";
                 try {
-                    List<String> prefixes = new ArrayList<>();
+                    List<String> prioPrefixes = new ArrayList<>();
+                    List<String> otherPrefixes = new ArrayList<>();
+                    List<String> arpIps = new ArrayList<>();
                     List<String> selfIps = new ArrayList<>();
+
+                    // Check /proc/net/arp first (helpful when phone is a hotspot and ARP is readable)
+                    File arpFile = new File("/proc/net/arp");
+                    if (arpFile.isFile() && arpFile.canRead()) {
+                        try (FileInputStream fin = new FileInputStream(arpFile)) {
+                            ByteArrayOutputStream bout = new ByteArrayOutputStream();
+                            byte[] buf = new byte[4096];
+                            int n;
+                            while ((n = fin.read(buf)) > 0) bout.write(buf, 0, n);
+                            String[] lines = new String(bout.toByteArray(), "UTF-8").split("\n");
+                            for (int i = 1; i < lines.length; i++) {
+                                String[] cols = lines[i].trim().split("\\s+");
+                                if (cols.length >= 6) {
+                                    String ip = cols[0];
+                                    String dev = cols[5].toLowerCase();
+                                    if (dev.startsWith("rmnet") || dev.startsWith("ccmni") || dev.startsWith("pdp") || dev.startsWith("clat")) continue;
+                                    if (ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+") && !ip.startsWith("127.")) {
+                                        if (!arpIps.contains(ip)) arpIps.add(ip);
+                                        int dot = ip.lastIndexOf('.');
+                                        if (dot > 0) {
+                                            String pfx = ip.substring(0, dot + 1);
+                                            if (!prioPrefixes.contains(pfx)) prioPrefixes.add(pfx);
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+
                     Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
                     while (ifaces != null && ifaces.hasMoreElements()) {
                         NetworkInterface nif = ifaces.nextElement();
                         if (!nif.isUp() || nif.isLoopback()) continue;
+                        String name = nif.getName() == null ? "" : nif.getName().toLowerCase();
+                        // Skip mobile data / carrier CGNAT / VPN tunnel interfaces so hotspot scans never stall on 10.x carrier subnets
+                        if (name.startsWith("rmnet") || name.startsWith("v4-rmnet") || name.startsWith("ccmni")
+                                || name.startsWith("pdp") || name.startsWith("clat") || name.startsWith("tun")
+                                || name.startsWith("ppp") || name.startsWith("dummy")) {
+                            continue;
+                        }
+                        boolean isHotspotOrWifi = name.startsWith("ap") || name.startsWith("swlan")
+                                || name.startsWith("softap") || name.startsWith("wlan")
+                                || name.startsWith("rndis") || name.startsWith("usb") || name.startsWith("eth");
                         Enumeration<InetAddress> addrs = nif.getInetAddresses();
                         while (addrs.hasMoreElements()) {
                             InetAddress addr = addrs.nextElement();
@@ -794,19 +835,41 @@ public class MainActivity extends Activity {
                                 int lastDot = ip.lastIndexOf('.');
                                 if (lastDot > 0) {
                                     String pfx = ip.substring(0, lastDot + 1);
-                                    if (!prefixes.contains(pfx)) prefixes.add(pfx);
+                                    if (isHotspotOrWifi) {
+                                        if (!prioPrefixes.contains(pfx)) prioPrefixes.add(pfx);
+                                    } else if (!prioPrefixes.contains(pfx) && !otherPrefixes.contains(pfx)) {
+                                        otherPrefixes.add(pfx);
+                                    }
                                 }
                             }
                         }
+                    }
+
+                    List<String> prefixes = new ArrayList<>(prioPrefixes);
+                    for (String p : otherPrefixes) {
+                        if (!prefixes.contains(p)) prefixes.add(p);
                     }
 
                     final AtomicReference<String> best8088 = new AtomicReference<>(null);
                     final AtomicReference<String> bestOther = new AtomicReference<>(null);
                     final int[] ports = new int[] { 8088, 8085, 8083 };
 
+                    // Direct probe of known ARP tethered clients first (< 250ms)
+                    for (String cand : arpIps) {
+                        if (selfIps.contains(cand)) continue;
+                        for (int port : ports) {
+                            try (Socket s = new Socket()) {
+                                s.connect(new InetSocketAddress(cand, port), 220);
+                                if (port == 8088) { best8088.compareAndSet(null, cand); break; }
+                                else bestOther.compareAndSet(null, cand);
+                            } catch (Exception ignored) {}
+                        }
+                        if (best8088.get() != null) break;
+                    }
+
                     for (final String pfx : prefixes) {
                         if (best8088.get() != null) break;
-                        ExecutorService pool = Executors.newFixedThreadPool(32);
+                        ExecutorService pool = Executors.newFixedThreadPool(64);
                         for (int host = 1; host <= 254; host++) {
                             final String candidate = pfx + host;
                             if (selfIps.contains(candidate)) continue;
@@ -815,7 +878,7 @@ public class MainActivity extends Activity {
                                 for (int port : ports) {
                                     if (best8088.get() != null) return;
                                     try (Socket s = new Socket()) {
-                                        s.connect(new InetSocketAddress(candidate, port), 320);
+                                        s.connect(new InetSocketAddress(candidate, port), 220);
                                         if (port == 8088) {
                                             best8088.compareAndSet(null, candidate);
                                             return;
@@ -827,7 +890,7 @@ public class MainActivity extends Activity {
                             });
                         }
                         pool.shutdown();
-                        pool.awaitTermination(3500, TimeUnit.MILLISECONDS);
+                        pool.awaitTermination(1800, TimeUnit.MILLISECONDS);
                         pool.shutdownNow();
                     }
                     if (best8088.get() != null) foundIp = best8088.get();

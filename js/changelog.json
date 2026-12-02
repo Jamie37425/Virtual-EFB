@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.3",
+    "date": "2026-12-02",
+    "changes": [
+      "Made Simulator PC IP input box full-width on portrait phones so typing an IP manually is clean and readable",
+      "Improved AUTO Simulator PC scanner for mobile hotspots (skips cellular carrier 10.x interfaces, prioritizes hotspot/Wi-Fi interfaces, and scans typed/saved /24 subnet hints)"
+    ]
+  },
+  {
     "version": "2.5.2",
     "date": "2026-12-02",
     "changes": [
