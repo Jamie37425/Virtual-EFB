@@ -8,7 +8,6 @@ Virtual-EFB.exe
 
 # Personal / synced user state (never commit to git)
 data/state.json
-data/.checklists-migrated
 
 # Temp & log files
 *.log

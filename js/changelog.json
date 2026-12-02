@@ -1,5 +1,12 @@
 [
   {
+    "version": "2.5.2",
+    "date": "2026-12-02",
+    "changes": [
+      "Automatically import PDF checklists from older Virtual-EFB folders whenever checklists/ has 0 PDFs (removed one-time lock file)"
+    ]
+  },
+  {
     "version": "2.5.1",
     "date": "2026-12-02",
     "changes": [

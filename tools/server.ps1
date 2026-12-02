@@ -156,14 +156,13 @@ function Import-LegacySiblingData {
   try {
     $dataDir = Join-Path $rootDir 'data'
     $statePath = Join-Path $dataDir 'state.json'
-    $chkMarker = Join-Path $dataDir '.checklists-migrated'
     $dstChkRoot = Join-Path $rootDir 'checklists'
 
     $needState = -not (Test-Path $statePath)
     $localPdfs = if (Test-Path $dstChkRoot -PathType Container) {
       @(Get-ChildItem $dstChkRoot -Filter '*.pdf' -Recurse -File -ErrorAction SilentlyContinue)
     } else { @() }
-    $needChecklists = ($localPdfs.Count -eq 0) -and (-not (Test-Path $chkMarker))
+    $needChecklists = ($localPdfs.Count -eq 0)
 
     if (-not $needState -and -not $needChecklists) { return $null }
 
@@ -228,8 +227,6 @@ function Import-LegacySiblingData {
           }
         }
         if ($copied -gt 0) {
-          New-Item -ItemType Directory -Force $dataDir | Out-Null
-          [IO.File]::WriteAllText($chkMarker, (Get-Date).ToUniversalTime().ToString('o'), (New-Object Text.UTF8Encoding($false)))
           if (-not $sources.Contains($bestChk.Path)) { $sources.Add($bestChk.Path) }
         }
       }
