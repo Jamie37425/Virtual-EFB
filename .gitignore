@@ -6,8 +6,10 @@ dist/
 *.idsig
 Virtual-EFB.exe
 
-# Personal / synced user state (never commit to git)
+# Personal / synced user state & local checklists (never commit to git)
 data/state.json
+checklists/*.pdf
+checklists/**/*.pdf
 
 # Temp & log files
 *.log
