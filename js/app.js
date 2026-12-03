@@ -8,7 +8,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.5.3';
+  const VERSION = '2.5.4';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
   const DEFAULT_OTA_URL = 'https://github.com/Jamie37425/Virtual-EFB/releases/latest/download';
   const DEFAULT_STAMP = 1794585000000;

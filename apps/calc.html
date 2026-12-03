@@ -117,6 +117,7 @@
   }
   .vat-chip .role.TWR { background:var(--green); }
   .vat-chip .role.APP, .vat-chip .role.DEP { background:var(--amber); }
+  .vat-chip .role.CTR, .vat-chip .role.FSS { background:#a855f7; color:#fff; }
   .vat-chip .freq { color:var(--green); font-weight:700; }
 
   .tod-grid { display:grid; grid-template-columns:repeat(5,1fr); gap:10px; }
@@ -733,39 +734,103 @@ function classifyAtisItem(rawText, callsign = '', infoCode = '', freq = '', subt
 }
 
 let cachedVatsimData = null;
+let cachedTransceivers = null;
 let cachedVatsimAt = 0;
+let airportCoordsPromise = null;
+
+function getAirportCoords() {
+  if (!airportCoordsPromise) {
+    airportCoordsPromise = fetch('../vendor/airport-coords.json')
+      .then((r) => (r.ok ? r.json() : {}))
+      .catch(() => ({}));
+  }
+  return airportCoordsPromise;
+}
+
+function distNm(lat1, lon1, lat2, lon2) {
+  const R = 3440.065;
+  const toRad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toRad;
+  const dLon = (lon2 - lon1) * toRad;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 async function getVatsimData() {
   if (cachedVatsimData && Date.now() - cachedVatsimAt < 45000) return cachedVatsimData;
+  const ts = Date.now();
+  const [vRes, tRes] = await Promise.all([
+    fetch(`https://data.vatsim.net/v3/vatsim-data.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
+    fetch(`https://data.vatsim.net/v3/transceivers-data.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
+  ]);
   try {
-    const r = await fetch(`https://data.vatsim.net/v3/vatsim-data.json?t=${Date.now()}`, { cache: 'no-store' });
-    if (!r.ok) return cachedVatsimData;
-    cachedVatsimData = await r.json();
-    cachedVatsimAt = Date.now();
-    return cachedVatsimData;
-  } catch {
-    return cachedVatsimData;
-  }
+    if (vRes && vRes.ok) {
+      cachedVatsimData = await vRes.json();
+      cachedVatsimAt = Date.now();
+    }
+  } catch {}
+  try {
+    if (tRes && tRes.ok) {
+      cachedTransceivers = await tRes.json();
+    }
+  } catch {}
+  return cachedVatsimData;
 }
 
-function findVatsimControllersForIcao(data, code) {
+function findVatsimControllersForIcao(data, code, coordsMap, transceivers) {
   if (!data || !Array.isArray(data.controllers) || !code) return [];
   const prefixes = [code + '_'];
   if (code.length === 4 && code.startsWith('K')) prefixes.push(code.slice(1) + '_');
-  const order = { DEL: 1, GND: 2, TWR: 3, DEP: 4, APP: 5, CTR: 6 };
-  return data.controllers
-    .filter((c) => {
-      if (!c || !c.callsign || !c.frequency || c.frequency === '199.998') return false;
-      const cs = c.callsign.toUpperCase();
-      if (cs.endsWith('_OBS') || cs.includes('_ATIS')) return false;
-      return prefixes.some((p) => cs.startsWith(p));
-    })
-    .map((c) => {
-      const cs = c.callsign.toUpperCase();
-      const role = cs.split('_').pop();
-      return { callsign: cs, frequency: c.frequency, role };
-    })
-    .sort((a, b) => (order[a.role] || 9) - (order[b.role] || 9));
+  const order = { DEL: 1, GND: 2, TWR: 3, DEP: 4, APP: 5, CTR: 6, FSS: 7 };
+
+  // Build transceiver lookup map: CALLSIGN -> array of {latDeg, lonDeg}
+  const txMap = new Map();
+  if (Array.isArray(transceivers)) {
+    for (const entry of transceivers) {
+      if (entry && entry.callsign && Array.isArray(entry.transceivers) && entry.transceivers.length) {
+        txMap.set(entry.callsign.toUpperCase(), entry.transceivers);
+      }
+    }
+  }
+
+  const coords = coordsMap && (coordsMap[code] || (code.length === 4 && code.startsWith('K') ? coordsMap[code.slice(1)] : null));
+  const apLat = Array.isArray(coords) ? coords[0] : null;
+  const apLon = Array.isArray(coords) ? coords[1] : null;
+  const areaRadius = { DEP: 18, APP: 18, CTR: 25, FSS: 75 };
+
+  const seen = new Set();
+  const results = [];
+
+  for (const c of data.controllers) {
+    if (!c || !c.callsign || !c.frequency || c.frequency === '199.998') continue;
+    const cs = c.callsign.toUpperCase();
+    if (cs.endsWith('_OBS') || cs.includes('_ATIS') || seen.has(cs)) continue;
+    const role = cs.split('_').pop();
+
+    let matched = prefixes.some((p) => cs.startsWith(p));
+    if (!matched && apLat !== null && areaRadius[role]) {
+      const txs = txMap.get(cs);
+      if (txs) {
+        const limit = areaRadius[role];
+        for (let i = 0; i < txs.length; i++) {
+          const tx = txs[i];
+          if (typeof tx.latDeg === 'number' && typeof tx.lonDeg === 'number') {
+            if (distNm(apLat, apLon, tx.latDeg, tx.lonDeg) <= limit) {
+              matched = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    if (matched) {
+      seen.add(cs);
+      results.push({ callsign: cs, frequency: c.frequency, role });
+    }
+  }
+
+  return results.sort((a, b) => (order[a.role] || 9) - (order[b.role] || 9) || a.callsign.localeCompare(b.callsign));
 }
 
 function renderVatsimControllers(list, code) {
@@ -792,7 +857,7 @@ function renderVatsimControllers(list, code) {
 async function fetchVatsimAtis(code) {
   const data = await getVatsimData();
   if (!data) return [];
-  const ctlList = findVatsimControllersForIcao(data, code);
+  const coordsMap = await getAirportCoords(); const ctlList = findVatsimControllersForIcao(data, code, coordsMap, cachedTransceivers);
   if (($('icao').value || '').trim().toUpperCase() === code) {
     renderVatsimControllers(ctlList, code);
   }

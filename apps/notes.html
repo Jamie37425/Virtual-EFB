@@ -164,6 +164,10 @@
     font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 3px;
     background: var(--cyan); color: var(--bg);
   }
+  .atc-chip .r.TWR { background: var(--green); }
+  .atc-chip .r.APP, .atc-chip .r.DEP { background: var(--amber); }
+  .atc-chip .r.CTR, .atc-chip .r.FSS { background: #a855f7; color: #fff;
+  }
   .atc-empty { font-family: var(--mono); font-size: 11px; color: var(--dim); }
 
   @media (max-width: 720px) {
@@ -814,6 +818,24 @@
     return [];
   }
 
+  let notesCoordsPromise = null;
+  function getNotesAirportCoords() {
+    if (!notesCoordsPromise) {
+      notesCoordsPromise = fetch('../vendor/airport-coords.json')
+        .then((r) => (r.ok ? r.json() : {}))
+        .catch(() => ({}));
+    }
+    return notesCoordsPromise;
+  }
+  function notesDistNm(lat1, lon1, lat2, lon2) {
+    const R = 3440.065;
+    const toRad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * toRad;
+    const dLon = (lon2 - lon1) * toRad;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
   async function refreshNotesAtc() {
     const inp = $('atcIcao');
     const wrap = $('atcChips');
@@ -828,27 +850,74 @@
     }
     wrap.innerHTML = '<span class="atc-empty">Checking VATSIM network...</span>';
     try {
-      const r = await fetch(`https://data.vatsim.net/v3/vatsim-data.json?t=${Date.now()}`, { cache: 'no-store' });
-      if (!r.ok) throw new Error('VATSIM feed unavailable');
-      const data = await r.json();
+      const ts = Date.now();
+      const [vRes, tRes, coordsMap] = await Promise.all([
+        fetch(`https://data.vatsim.net/v3/vatsim-data.json?t=${ts}`, { cache: 'no-store' }),
+        fetch(`https://data.vatsim.net/v3/transceivers-data.json?t=${ts}`, { cache: 'no-store' }).catch(() => null),
+        getNotesAirportCoords(),
+      ]);
+      if (!vRes.ok) throw new Error('VATSIM feed unavailable');
+      const data = await vRes.json();
+      const transceivers = tRes && tRes.ok ? await tRes.json().catch(() => null) : null;
+
+      const txMap = new Map();
+      if (Array.isArray(transceivers)) {
+        for (const entry of transceivers) {
+          if (entry && entry.callsign && Array.isArray(entry.transceivers) && entry.transceivers.length) {
+            txMap.set(entry.callsign.toUpperCase(), entry.transceivers);
+          }
+        }
+      }
+
       const prefixes = [];
-      typed.forEach((c) => {
-        prefixes.push(c + '_');
-        if (c.length === 4 && c.startsWith('K')) prefixes.push(c.slice(1) + '_');
+      const apPoints = [];
+      typed.forEach((code) => {
+        prefixes.push(code + '_');
+        if (code.length === 4 && code.startsWith('K')) prefixes.push(code.slice(1) + '_');
+        const pt = coordsMap && (coordsMap[code] || (code.length === 4 && code.startsWith('K') ? coordsMap[code.slice(1)] : null));
+        if (Array.isArray(pt)) apPoints.push(pt);
       });
-      const order = { DEL: 1, GND: 2, TWR: 3, DEP: 4, APP: 5, CTR: 6 };
-      const found = (data.controllers || [])
-        .filter((c) => {
-          if (!c || !c.callsign || !c.frequency || c.frequency === '199.998') return false;
-          const cs = c.callsign.toUpperCase();
-          if (cs.endsWith('_OBS') || cs.includes('_ATIS')) return false;
-          return prefixes.some((p) => cs.startsWith(p));
-        })
-        .sort((a, b) => (order[a.callsign.split('_').pop()] || 9) - (order[b.callsign.split('_').pop()] || 9));
+
+      const areaRadius = { DEP: 18, APP: 18, CTR: 25, FSS: 75 };
+      const order = { DEL: 1, GND: 2, TWR: 3, DEP: 4, APP: 5, CTR: 6, FSS: 7 };
+      const seen = new Set();
+      const found = [];
+
+      for (const c of (data.controllers || [])) {
+        if (!c || !c.callsign || !c.frequency || c.frequency === '199.998') continue;
+        const cs = c.callsign.toUpperCase();
+        if (cs.endsWith('_OBS') || cs.includes('_ATIS') || seen.has(cs)) continue;
+        const role = cs.split('_').pop();
+
+        let matched = prefixes.some((p) => cs.startsWith(p));
+        if (!matched && apPoints.length && areaRadius[role]) {
+          const txs = txMap.get(cs);
+          if (txs) {
+            const limit = areaRadius[role];
+            for (let p = 0; p < apPoints.length && !matched; p++) {
+              const [apLat, apLon] = apPoints[p];
+              for (let i = 0; i < txs.length; i++) {
+                const tx = txs[i];
+                if (typeof tx.latDeg === 'number' && typeof tx.lonDeg === 'number' && notesDistNm(apLat, apLon, tx.latDeg, tx.lonDeg) <= limit) {
+                  matched = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+
+        if (matched) {
+          seen.add(cs);
+          found.push(c);
+        }
+      }
+
+      found.sort((a, b) => (order[a.callsign.toUpperCase().split('_').pop()] || 9) - (order[b.callsign.toUpperCase().split('_').pop()] || 9) || a.callsign.localeCompare(b.callsign));
 
       wrap.textContent = '';
       if (!found.length) {
-        wrap.innerHTML = `<span class="atc-empty">No VATSIM ATC online at ${typed.join(' / ')} (UNICOM 122.800)</span>`;
+        wrap.innerHTML = `<span class="atc-empty">No VATSIM ATC online covering ${typed.join(' / ')} (UNICOM 122.800)</span>`;
         return;
       }
       found.forEach((c) => {
@@ -856,7 +925,7 @@
         const role = cs.split('_').pop();
         const chip = document.createElement('span');
         chip.className = 'atc-chip';
-        chip.innerHTML = `<span class="r">${role}</span><span>${cs}</span><b>${c.frequency}</b>`;
+        chip.innerHTML = `<span class="r ${role}">${role}</span><span>${cs}</span><b>${c.frequency}</b>`;
         wrap.appendChild(chip);
       });
     } catch {
