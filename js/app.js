@@ -8,7 +8,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.5.6';
+  const VERSION = '2.5.7';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
   const DEFAULT_OTA_URL = 'https://github.com/Jamie37425/Virtual-EFB/releases/latest/download';
   const DEFAULT_STAMP = 1794585000000;
@@ -694,6 +694,7 @@
     $('sbHomeActions').hidden = true;
     $('appview').hidden = false;
     $('sbAppControls').hidden = false;
+    $('statusbar').classList.add('in-app');
     running.forEach((r, key) => { if (r.iframe) r.iframe.classList.toggle('active', key === id); });
     renderRunningTabs();
     syncStatusBarHeight();
@@ -711,6 +712,24 @@
     if ($('embedHint').dataset.app !== id) hideHint();
     renderDock();
   }
+
+  function updateTabOverflow() {
+    const wrap = $('sbRunningTabs');
+    if (!wrap) return;
+    const maxScroll = wrap.scrollWidth - wrap.clientWidth;
+    wrap.classList.toggle('fade-left', wrap.scrollLeft > 3);
+    wrap.classList.toggle('fade-right', maxScroll - wrap.scrollLeft > 3);
+  }
+  $('sbRunningTabs')?.addEventListener('scroll', updateTabOverflow, { passive: true });
+  $('sbRunningTabs')?.addEventListener('wheel', (e) => {
+    const wrap = $('sbRunningTabs');
+    if (!wrap || wrap.scrollWidth <= wrap.clientWidth) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      wrap.scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
+  window.addEventListener('resize', updateTabOverflow);
 
   function renderRunningTabs() {
     const wrap = $('sbRunningTabs');
@@ -735,6 +754,13 @@
       });
       wrap.appendChild(btn);
     }
+    requestAnimationFrame(() => {
+      const act = wrap.querySelector('.sb-run-tab.active');
+      if (act && typeof act.scrollIntoView === 'function') {
+        act.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+      }
+      updateTabOverflow();
+    });
   }
 
   function goHome() {
@@ -744,6 +770,7 @@
     $('sbAppControls').hidden = true;
     $('home').hidden = false;
     $('sbHomeActions').hidden = false;
+    $('statusbar').classList.remove('in-app');
     hideHint();
     if (NATIVE) window.EFBNative.hideApps();
     renderDock();

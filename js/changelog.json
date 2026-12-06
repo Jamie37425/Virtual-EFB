@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.7",
+    "date": "2026-12-06",
+    "changes": [
+      "Fixed landscape tablet & desktop top bar so opening many apps never truncates your callsign or collides with the UTC clock",
+      "Expanded the running-app tab strip across the full available header width, auto-scrolled active tabs into view, and added smooth fade edges + mouse-wheel horizontal scrolling"
+    ]
+  },
+  {
     "version": "2.5.6",
     "date": "2026-12-06",
     "changes": [
