@@ -32,7 +32,7 @@ $include = @(
   'icons',
   'apps',
   'vendor',
-  'checklists',
+  'checklists\README.txt',
   'data\runway-corrections.json',
   'tools\server.ps1'
 )
@@ -63,6 +63,10 @@ try {
       $count++
     }
   }
+  $idxEntry = $zip.CreateEntry("$FolderName/checklists/index.json", [System.IO.Compression.CompressionLevel]::Optimal)
+  $idxBytes = (New-Object Text.UTF8Encoding($false)).GetBytes("[]`r`n")
+  $idxStream = $idxEntry.Open(); $idxStream.Write($idxBytes, 0, $idxBytes.Length); $idxStream.Dispose()
+  $count++
 } finally {
   $zip.Dispose()
 }

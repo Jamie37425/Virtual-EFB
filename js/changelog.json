@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.5",
+    "date": "2026-12-06",
+    "changes": [
+      "Fixed apps added on the phone/tablet disappearing when the PC Companion Server starts; two-way sync now merges app lists per item instead of overwriting",
+      "Added automatic syncing of custom HTML File app contents between the phone/tablet and PC Companion Server"
+    ]
+  },
+  {
     "version": "2.5.4",
     "date": "2026-12-03",
     "changes": [

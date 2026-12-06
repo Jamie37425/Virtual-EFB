@@ -268,6 +268,10 @@ function Save-StateJson([string]$body) {
   if (-not $force -and $inStamp -lt $curStamp) {
     return "{`"ok`":true,`"ignored`":true,`"stamp`":$curStamp}"
   }
+  if ($force -and $inStamp -le $curStamp) {
+    $inStamp = $curStamp + 1
+    $body = [Regex]::Replace($body, '"stamp"\s*:\s*\d+', "`"stamp`":$inStamp", 1)
+  }
   $dataDir = Join-Path $rootDir 'data'
   if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Force $dataDir | Out-Null }
   [IO.File]::WriteAllText((Join-Path $dataDir 'state.json'), $body.Trim(), (New-Object Text.UTF8Encoding($false)))
@@ -594,6 +598,55 @@ try {
 
       if ($method -eq 'POST' -and $path -eq 'api/sync-defaults') {
         Send-Json $stream 200 'OK' (Save-StateJson $body)
+        continue
+      }
+
+      if ($method -eq 'GET' -and $path -eq 'api/app-file') {
+        $id = ''
+        if ($queryPart -match '(?:^|&)id=([^&]+)') { $id = ([Uri]::UnescapeDataString($Matches[1]) -replace '[^A-Za-z0-9_-]', '') }
+        if (-not $id) {
+          Send-Json $stream 400 'Bad Request' '{"ok":false,"error":"missing id"}'
+          continue
+        }
+        $fPath = Join-Path (Join-Path (Join-Path $rootDir 'data') 'app-files') ($id + '.json')
+        if (Test-Path $fPath -PathType Leaf) {
+          Send-Resp $stream 200 'OK' 'application/json; charset=utf-8' ([IO.File]::ReadAllBytes($fPath))
+        } else {
+          Send-Json $stream 404 'Not Found' '{"ok":false,"error":"not found"}'
+        }
+        continue
+      }
+
+      if ($method -eq 'POST' -and $path -eq 'api/app-file') {
+        try {
+          $obj = ConvertFrom-Json $body
+          $id = if ($obj.id) { ([string]$obj.id -replace '[^A-Za-z0-9_-]', '') } else { '' }
+          if ($id -and ($null -ne $obj.html)) {
+            $afDir = Join-Path (Join-Path $rootDir 'data') 'app-files'
+            if (-not (Test-Path $afDir)) { New-Item -ItemType Directory -Force $afDir | Out-Null }
+            [IO.File]::WriteAllText((Join-Path $afDir ($id + '.json')), $body.Trim(), (New-Object Text.UTF8Encoding($false)))
+            Send-Json $stream 200 'OK' '{"ok":true}'
+          } else {
+            Send-Json $stream 400 'Bad Request' '{"ok":false,"error":"missing id or html"}'
+          }
+        } catch {
+          Send-Json $stream 500 'Internal Server Error' '{"ok":false}'
+        }
+        continue
+      }
+
+      if ($method -eq 'POST' -and $path -eq 'api/delete-app-file') {
+        try {
+          $obj = ConvertFrom-Json $body
+          $id = if ($obj.id) { ([string]$obj.id -replace '[^A-Za-z0-9_-]', '') } else { '' }
+          if ($id) {
+            $fPath = Join-Path (Join-Path (Join-Path $rootDir 'data') 'app-files') ($id + '.json')
+            if (Test-Path $fPath -PathType Leaf) { Remove-Item $fPath -Force -ErrorAction SilentlyContinue }
+          }
+          Send-Json $stream 200 'OK' '{"ok":true}'
+        } catch {
+          Send-Json $stream 500 'Internal Server Error' '{"ok":false}'
+        }
         continue
       }
 

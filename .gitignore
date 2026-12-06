@@ -8,6 +8,9 @@ Virtual-EFB.exe
 
 # Personal / synced user state & local checklists (never commit to git)
 data/state.json
+data/app-files/
+data/.checklists-migrated
+checklists/index.json
 checklists/*.pdf
 checklists/**/*.pdf
 

@@ -244,6 +244,56 @@ class VirtualEfbServer {
                         return;
                     }
 
+                    // API: app-file (GET / POST / delete) for HTML-file app content sync
+                    if (method == "GET" && path == "api/app-file") {
+                        var mId = Regex.Match(queryPart, @"(?:^|&)id=([^&]+)");
+                        string id = mId.Success ? Regex.Replace(Uri.UnescapeDataString(mId.Groups[1].Value), "[^A-Za-z0-9_-]", "") : "";
+                        if (string.IsNullOrEmpty(id)) {
+                            SendResponse(stream, 400, "Bad Request", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false}"));
+                            return;
+                        }
+                        string fPath = Path.Combine(Path.Combine(Path.Combine(rootDir, "data"), "app-files"), id + ".json");
+                        if (File.Exists(fPath)) {
+                            SendResponse(stream, 200, "OK", "application/json; charset=utf-8", File.ReadAllBytes(fPath));
+                        } else {
+                            SendResponse(stream, 404, "Not Found", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false}"));
+                        }
+                        return;
+                    }
+
+                    if (method == "POST" && path == "api/app-file") {
+                        try {
+                            var mId = Regex.Match(body, @"""id""\s*:\s*""((?:\\.|[^""\\])*)""");
+                            string id = mId.Success ? Regex.Replace(JsonUnescape(mId.Groups[1].Value), "[^A-Za-z0-9_-]", "") : "";
+                            if (!string.IsNullOrEmpty(id) && body.Contains("\"html\"")) {
+                                string afDir = Path.Combine(Path.Combine(rootDir, "data"), "app-files");
+                                if (!Directory.Exists(afDir)) Directory.CreateDirectory(afDir);
+                                File.WriteAllText(Path.Combine(afDir, id + ".json"), body.Trim(), new UTF8Encoding(false));
+                                SendResponse(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                            } else {
+                                SendResponse(stream, 400, "Bad Request", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":false}"));
+                            }
+                        } catch {
+                            SendResponse(stream, 500, "Internal Server Error", "text/plain", new byte[0]);
+                        }
+                        return;
+                    }
+
+                    if (method == "POST" && path == "api/delete-app-file") {
+                        try {
+                            var mId = Regex.Match(body, @"""id""\s*:\s*""((?:\\.|[^""\\])*)""");
+                            string id = mId.Success ? Regex.Replace(JsonUnescape(mId.Groups[1].Value), "[^A-Za-z0-9_-]", "") : "";
+                            if (!string.IsNullOrEmpty(id)) {
+                                string fPath = Path.Combine(Path.Combine(Path.Combine(rootDir, "data"), "app-files"), id + ".json");
+                                if (File.Exists(fPath)) try { File.Delete(fPath); } catch {}
+                            }
+                            SendResponse(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                        } catch {
+                            SendResponse(stream, 500, "Internal Server Error", "text/plain", new byte[0]);
+                        }
+                        return;
+                    }
+
                     // API: save-checklist
                     if (method == "POST" && path == "api/save-checklist") {
                         try {

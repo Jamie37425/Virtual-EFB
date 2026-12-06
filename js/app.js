@@ -8,7 +8,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.5.4';
+  const VERSION = '2.5.5';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
   const DEFAULT_OTA_URL = 'https://github.com/Jamie37425/Virtual-EFB/releases/latest/download';
   const DEFAULT_STAMP = 1794585000000;
@@ -16,6 +16,10 @@
   const LS_SETTINGS = 'efb.settings.v1';
   const LS_STAMP = 'efb.stamp.v1';
   const LS_DIRTY = 'efb.dirty.v1';
+  const LS_TOMBS = 'efb.deletedApps.v1';      // { [appId]: deletedAtMs } – so deletions sync but new apps are never lost
+  const LS_SET_STAMP = 'efb.settingsStamp.v1';
+  const LS_PENDING_FILES = 'efb.pendingFiles.v1'; // HTML-file app ids whose content still needs uploading to the PC
+  const TOMB_TTL = 60 * 24 * 3600 * 1000;     // forget deletion records after 60 days
   const NEW_BUILTINS = ['notes', 'ofp', 'vatradar', 'vpilot'];
   const REMOVED_BUILTINS = [];
 
@@ -153,9 +157,37 @@
   let editing = false;
   let lastHomeAt = 0;
 
+  if (useDefaults) {
+    localStorage.removeItem(LS_TOMBS);
+    localStorage.removeItem(LS_SET_STAMP);
+  }
+  let tombs = loadJSON(LS_TOMBS, {}) || {};
+  if (typeof tombs !== 'object' || Array.isArray(tombs)) tombs = {};
+  let lastSavedApps = clone(apps);   // snapshot used to work out which apps were added / edited / deleted
+
   const nextSyncStamp = () => Math.max(Date.now(), +(localStorage.getItem(LS_STAMP) || 0) + 1, DEFAULT_STAMP + 1);
+  const localSetStamp = () => +(localStorage.getItem(LS_SET_STAMP) || 0) || +(localStorage.getItem(LS_STAMP) || 0);
+
+  /** JSON of an app without its sync bookkeeping, to detect real edits. */
+  const appBody = (a) => { const { updatedAt, ...rest } = a || {}; return JSON.stringify(rest); };
+
+  /** Record per-app changes since the last save: new/edited apps get updatedAt, removed apps get a tombstone. */
+  function trackAppChanges(now) {
+    const prev = new Map(lastSavedApps.map((a) => [a.id, a]));
+    for (const a of apps) {
+      const old = prev.get(a.id);
+      if (!old || appBody(old) !== appBody(a)) a.updatedAt = now;
+      prev.delete(a.id);
+      if (tombs[a.id]) delete tombs[a.id];   // re-added -> no longer deleted
+    }
+    for (const id of prev.keys()) tombs[id] = now;
+    lastSavedApps = clone(apps);
+    localStorage.setItem(LS_TOMBS, JSON.stringify(tombs));
+  }
+
   const saveApps = (force = false) => {
     const now = nextSyncStamp();
+    trackAppChanges(now);
     localStorage.setItem(LS_STAMP, String(now));
     localStorage.setItem(LS_DIRTY, '1');
     localStorage.setItem(LS_APPS, JSON.stringify(apps));
@@ -164,10 +196,48 @@
   const saveSettings = (force = false) => {
     const now = nextSyncStamp();
     localStorage.setItem(LS_STAMP, String(now));
+    localStorage.setItem(LS_SET_STAMP, String(now));
     localStorage.setItem(LS_DIRTY, '1');
     localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
     syncDefaultsToDisk(now, force);
   };
+
+  /** Merge two app lists without losing anything:
+   *  - apps on only one side are kept (unless that id has a newer deletion record)
+   *  - apps on both sides: the one edited most recently (updatedAt) wins
+   *  - tile order comes from the side that was saved most recently. */
+  function mergeApps(localApps, localTombs, remoteApps, remoteTombs, remoteIsNewer) {
+    const t = Object.assign({}, remoteTombs || {});
+    for (const [id, ts] of Object.entries(localTombs || {})) t[id] = Math.max(+t[id] || 0, +ts || 0);
+    const L = new Map((localApps || []).filter((a) => a && a.id).map((a) => [a.id, a]));
+    const R = new Map((remoteApps || []).filter((a) => a && a.id).map((a) => [a.id, a]));
+    const pick = (id) => {
+      const l = L.get(id), r = R.get(id);
+      let win;
+      if (!l) win = r;
+      else if (!r) win = l;
+      else win = (+l.updatedAt || 0) > (+r.updatedAt || 0) ? l : ((+r.updatedAt || 0) > (+l.updatedAt || 0) ? r : (remoteIsNewer ? r : l));
+      const del = +t[id] || 0;
+      if (del && del >= (+win.updatedAt || 0)) return null;   // deleted after its last edit
+      return win;
+    };
+    const order = remoteIsNewer ? [...R.values(), ...L.values()] : [...L.values(), ...R.values()];
+    const seen = new Set();
+    const out = [];
+    for (const a of order) {
+      if (seen.has(a.id)) continue;
+      seen.add(a.id);
+      const w = pick(a.id);
+      if (w) out.push(w);
+    }
+    // keep deletion records only for apps that are gone, and only for a while
+    const cutoff = Date.now() - TOMB_TTL;
+    for (const id of Object.keys(t)) {
+      if ((+t[id] || 0) < cutoff || out.some((a) => a.id === id)) delete t[id];
+    }
+    return { apps: out, tombs: t };
+  }
+  window.__efbMergeApps = mergeApps;   // exposed for diagnostics / tests
   const findApp = (id) => apps.find((a) => a.id === id);
 
   // Two-way sync between Tablet Android App and PC Web Version
@@ -183,13 +253,14 @@
     fetch(apiUrl('api/sync-defaults'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stamp, force: !!force, apps, settings }),
+      body: JSON.stringify({ stamp, settingsStamp: localSetStamp(), force: !!force, apps, settings, deleted: tombs }),
     }).then(async (r) => {
       if (!r.ok) return;
       try {
         const res = await r.json();
         if (res && res.ignored) {
-          localStorage.removeItem(LS_DIRTY);
+          // The PC has a newer copy (e.g. another device saved, or clocks differ).
+          // Keep our changes marked unsynced: the next pull MERGES them in and re-uploads.
           syncWithServer();
         } else if (res && res.stamp) {
           const appliedStamp = +(res.stamp || 0);
@@ -198,12 +269,10 @@
             localStorage.setItem(LS_STAMP, String(appliedStamp));
             localStorage.removeItem(LS_DIRTY);
           }
-        } else {
+        } else if (res && res.ok) {
           localStorage.removeItem(LS_DIRTY);
         }
-      } catch {
-        localStorage.removeItem(LS_DIRTY);
-      }
+      } catch {}
     }).catch(() => {});
   }
 
@@ -238,15 +307,38 @@
       if (!remote || !Array.isArray(remote.apps)) return;
       const localStamp = +(localStorage.getItem(LS_STAMP) || 0);
       const remoteStamp = +(remote.stamp || 0);
+      const remoteSetStamp = +(remote.settingsStamp || 0) || remoteStamp;
+      const remoteTombs = (remote.deleted && typeof remote.deleted === 'object' && !Array.isArray(remote.deleted)) ? remote.deleted : {};
       const isDirty = localStorage.getItem(LS_DIRTY) === '1';
-      if (remoteStamp > localStamp || (!isDirty && remoteStamp > 0 && JSON.stringify(remote.apps) !== JSON.stringify(apps))) {
-        apps = remote.apps;
-        if (remote.settings) settings = Object.assign({}, DEFAULT_SETTINGS, remote.settings);
-        localStorage.setItem(LS_APPS, JSON.stringify(apps));
+      const adoptRemoteSettings = () => {
+        if (!remote.settings) return;
+        settings = Object.assign({}, DEFAULT_SETTINGS, remote.settings);
         localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
-        localStorage.setItem(LS_STAMP, String(Math.max(remoteStamp, localStamp)));
-        localStorage.removeItem(LS_DIRTY);
-        if (ensureBuiltinApps()) saveApps();
+        localStorage.setItem(LS_SET_STAMP, String(remoteSetStamp));
+      };
+      if (remoteStamp > localStamp || (!isDirty && remoteStamp > 0 && JSON.stringify(remote.apps) !== JSON.stringify(apps))) {
+        if (isDirty) {
+          // This device has changes the PC hasn't seen yet (e.g. an app added while the PC server was off).
+          // Merge both sides instead of overwriting, then upload the merged result.
+          const m = mergeApps(apps, tombs, remote.apps, remoteTombs, true);
+          apps = m.apps;
+          tombs = m.tombs;
+          lastSavedApps = clone(apps);
+          if (remoteSetStamp > localSetStamp()) adoptRemoteSettings();
+          localStorage.setItem(LS_STAMP, String(Math.max(remoteStamp, localStamp)));
+          ensureBuiltinApps();
+          saveApps();   // new stamp > remote -> pushes the merged state to the PC
+        } else {
+          apps = remote.apps;
+          tombs = Object.assign({}, remoteTombs);
+          lastSavedApps = clone(apps);
+          adoptRemoteSettings();
+          localStorage.setItem(LS_APPS, JSON.stringify(apps));
+          localStorage.setItem(LS_TOMBS, JSON.stringify(tombs));
+          localStorage.setItem(LS_STAMP, String(Math.max(remoteStamp, localStamp)));
+          localStorage.removeItem(LS_DIRTY);
+          if (ensureBuiltinApps()) saveApps();
+        }
         applySettings();
         renderGrid();
       } else if (isDirty && localStamp > remoteStamp) {
@@ -254,6 +346,88 @@
       }
     } catch {} finally {
       syncingState = false;
+    }
+    syncAppFiles();
+  }
+
+  /* ---------------- HTML-file apps: sync file contents through the PC ---------------- */
+  // The app tile syncs through state.json; the HTML itself is stored per device in IndexedDB,
+  // so it is uploaded to / downloaded from the PC separately (api/app-file).
+  function hashHtml(s) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return s.length.toString(36) + '-' + h.toString(16);
+  }
+  const pendingFiles = () => { const v = loadJSON(LS_PENDING_FILES, []); return Array.isArray(v) ? v : []; };
+  const setPendingFiles = (list) => localStorage.setItem(LS_PENDING_FILES, JSON.stringify([...new Set(list)]));
+  const markFilePending = (id) => setPendingFiles([...pendingFiles(), id]);
+  const canReachPc = () => location.protocol.startsWith('http') || !!PC_SERVER();
+
+  async function uploadAppFile(id) {
+    const file = await idb.get(id).catch(() => null);
+    if (!file || typeof file.html !== 'string') { setPendingFiles(pendingFiles().filter((x) => x !== id)); return true; }
+    const hash = file.hash || hashHtml(file.html);
+    const r = await fetch(apiUrl('api/app-file'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, hash, name: file.name || '', html: file.html }),
+    });
+    if (!r.ok) return false;
+    setPendingFiles(pendingFiles().filter((x) => x !== id));
+    return true;
+  }
+
+  const fileMissAt = new Map();   // id -> last failed download time (avoid hammering the PC)
+  async function downloadAppFile(app) {
+    if (!canReachPc()) return null;
+    const last = fileMissAt.get(app.id) || 0;
+    if (Date.now() - last < 60000) return null;
+    try {
+      const r = await fetch(apiUrl('api/app-file?id=' + encodeURIComponent(app.id) + '&t=' + Date.now()), { cache: 'no-store' });
+      if (!r.ok) throw new Error('missing');
+      const f = await r.json();
+      if (!f || typeof f.html !== 'string') throw new Error('bad');
+      const hash = hashHtml(f.html);
+      if (app.fileHash && hash !== app.fileHash) throw new Error('stale');
+      const stored = { name: f.name || app.fileName || '', html: f.html, hash };
+      await idb.set(app.id, stored);
+      fileMissAt.delete(app.id);
+      return stored;
+    } catch {
+      fileMissAt.set(app.id, Date.now());
+      return null;
+    }
+  }
+
+  let syncingFiles = false;
+  async function syncAppFiles() {
+    if (syncingFiles || !canReachPc()) return;
+    syncingFiles = true;
+    try {
+      let changed = false;
+      for (const app of apps.filter((a) => a.type === 'file')) {
+        const local = await idb.get(app.id).catch(() => null);
+        if (local && typeof local.html === 'string') {
+          const h = local.hash || hashHtml(local.html);
+          if (!app.fileHash) {
+            // Older app saved before file sync existed: publish its content from this device
+            app.fileHash = h;
+            if (!local.hash) await idb.set(app.id, Object.assign({}, local, { hash: h })).catch(() => {});
+            markFilePending(app.id);
+            changed = true;
+            continue;
+          }
+          if (h === app.fileHash) continue;
+        }
+        await downloadAppFile(app);
+      }
+      if (changed) saveApps();
+      for (const id of pendingFiles()) {
+        if (!findApp(id)) { setPendingFiles(pendingFiles().filter((x) => x !== id)); continue; }
+        if (!(await uploadAppFile(id).catch(() => false))) break;   // PC offline - retry next sync
+      }
+    } catch {} finally {
+      syncingFiles = false;
     }
   }
 
@@ -457,7 +631,12 @@
 
     let src, blobUrl = null;
     if (app.type === 'file') {
-      const file = await idb.get(app.id).catch(() => null);
+      let file = await idb.get(app.id).catch(() => null);
+      if (!file) {
+        toast('Downloading HTML file from PC...');
+        fileMissAt.delete(app.id);
+        file = await downloadAppFile(app);
+      }
       if (!file) { toast('HTML file missing – edit the app and choose the file again'); return; }
       blobUrl = URL.createObjectURL(new Blob([file.html], { type: 'text/html' }));
       src = blobUrl;
@@ -568,7 +747,8 @@
   async function openExternal(app) {
     if (NATIVE && app.type === 'url') { window.EFBNative.openExternal(absUrl(app.url)); return; }
     if (app.type === 'file') {
-      const file = await idb.get(app.id).catch(() => null);
+      let file = await idb.get(app.id).catch(() => null);
+      if (!file) { fileMissAt.delete(app.id); file = await downloadAppFile(app); }
       if (!file) { toast('HTML file missing'); return; }
       window.open(URL.createObjectURL(new Blob([file.html], { type: 'text/html' })), '_blank');
     } else {
@@ -792,12 +972,16 @@
 
     try {
       if (type === 'file' && pendingFile) {
-        await idb.set(app.id, pendingFile);
+        const hash = hashHtml(pendingFile.html);
+        await idb.set(app.id, Object.assign({}, pendingFile, { hash }));
         app.fileName = pendingFile.name;
+        app.fileHash = hash;
+        markFilePending(app.id);   // upload the HTML to the PC so other devices get it
       }
       if (type === 'url' && existing && existing.type === 'file') {
         await idb.del(app.id);
         delete app.fileName;
+        delete app.fileHash;
       }
     } catch (err) {
       toast('Could not save the file on this device'); console.error(err); return;
@@ -811,6 +995,7 @@
     });
     if (!existing) apps.push(app);
     saveApps();
+    if (type === 'file' && pendingFile) syncAppFiles();
     if (running.has(app.id)) closeApp(app.id);   // restart with the new settings
     dlg.close();
     renderGrid();
@@ -833,7 +1018,15 @@
         localStorage.setItem(LS_SETTINGS, JSON.stringify(settings));
       }
     }
-    if (app.type === 'file') idb.del(app.id).catch(() => {});
+    if (app.type === 'file') {
+      idb.del(app.id).catch(() => {});
+      setPendingFiles(pendingFiles().filter((x) => x !== app.id));
+      if (canReachPc()) {
+        fetch(apiUrl('api/delete-app-file'), {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: app.id }),
+        }).catch(() => {});
+      }
+    }
     saveApps();
     renderGrid();
   }
@@ -1358,11 +1551,15 @@
   async function fetchSimbriefCallsign(silent = false) {
     const inputVal = $('sSimbriefId') ? $('sSimbriefId').value.trim() : '';
     const id = sdlg.open ? inputVal : (inputVal || settings.simbriefId || '').trim();
-    settings.simbriefId = id;
-    saveSettings();
-    if (!id) {
-      settings.callsign = '';
+    if (id !== (settings.simbriefId || '')) {
+      settings.simbriefId = id;
       saveSettings();
+    }
+    if (!id) {
+      if (settings.callsign) {
+        settings.callsign = '';
+        saveSettings();
+      }
       applySettings();
       if ($('simbriefStatus')) $('simbriefStatus').textContent = '';
       return;
@@ -1385,8 +1582,11 @@
          (typeof data?.general?.flight_number === 'string' ? data.general.flight_number : '')).trim() ||
         (typeof data?.aircraft?.reg === 'string' && data.aircraft.reg.trim()) ||
         '';
-      settings.callsign = cs.toUpperCase();
-      saveSettings();
+      const nextCs = cs.toUpperCase();
+      if (nextCs !== (settings.callsign || '')) {
+        settings.callsign = nextCs;
+        saveSettings();
+      }
       applySettings();
       const orig = typeof data?.origin?.icao_code === 'string' ? data.origin.icao_code : '';
       const origRwy = typeof data?.origin?.plan_rwy === 'string' ? data.origin.plan_rwy : '';
@@ -1644,9 +1844,23 @@
       if (!confirm(`Replace your current apps with ${data.apps.length} apps from this file?`)) return;
       closeAll();
       await idb.clear();
-      for (const [id, file] of Object.entries(data.files || {})) if (file) await idb.set(id, file);
-      apps = data.apps.filter((a) => a && a.id && a.name);
-      saveApps(true); saveSettings(true); renderGrid(); applySettings();
+      setPendingFiles([]);
+      const importedHashes = {};
+      for (const [id, file] of Object.entries(data.files || {})) {
+        if (file && typeof file.html === 'string') {
+          const hash = hashHtml(file.html);
+          await idb.set(id, Object.assign({}, file, { hash }));
+          importedHashes[id] = hash;
+          markFilePending(id);
+        } else if (file) {
+          await idb.set(id, file);
+        }
+      }
+      apps = data.apps.filter((a) => a && a.id && a.name).map((a) => {
+        if (a.type === 'file' && importedHashes[a.id]) a.fileHash = importedHashes[a.id];
+        return a;
+      });
+      saveApps(true); saveSettings(true); syncAppFiles(); renderGrid(); applySettings();
       toast('Apps imported');
     } catch (err) { console.error(err); toast('That is not a valid EFB export file'); }
   });
@@ -1654,6 +1868,7 @@
     if (!confirm('Reset to the default apps? Your own apps will be removed.')) return;
     closeAll();
     await idb.clear().catch(() => {});
+    setPendingFiles([]);
     apps = clone(DEFAULT_APPS);
     settings = Object.assign({}, DEFAULT_SETTINGS);
     try {
@@ -1722,7 +1937,7 @@
 
   /* ================= START ================= */
   window.addEventListener('message', (e) => {
-    if (e?.data?.type === 'simbrief-callsign-updated' && e.data.callsign) {
+    if (e?.data?.type === 'simbrief-callsign-updated' && e.data.callsign && e.data.callsign !== settings.callsign) {
       settings.callsign = e.data.callsign;
       saveSettings();
       applySettings();
@@ -1734,7 +1949,10 @@
   if (getOtaUrl()) {
     setTimeout(() => checkForOtaUpdate(true), 2500);
   }
-  if (ensureBuiltinApps()) saveApps();
+  if (ensureBuiltinApps()) {
+    localStorage.setItem(LS_APPS, JSON.stringify(apps));
+    lastSavedApps = clone(apps);
+  }
   applySettings();
   syncWithServer();
   if (NATIVE && !localStorage.getItem('efb.pcBase')) {

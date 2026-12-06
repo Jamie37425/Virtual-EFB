@@ -38,11 +38,16 @@ $out = Join-Path $here 'build'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force "$out\assets", "$out\classes", "$out\res\mipmap-xxhdpi" | Out-Null
 
-# 1. Bundle the EFB web files into the app
-foreach ($item in 'index.html', 'manifest.webmanifest', 'css', 'js', 'icons', 'apps', 'vendor', 'checklists') {
+# 1. Bundle the EFB web files into the app (excluding personal checklists/*.pdf)
+foreach ($item in 'index.html', 'manifest.webmanifest', 'css', 'js', 'icons', 'apps', 'vendor') {
   $src = Join-Path $proj $item
   if (Test-Path $src) { Copy-Item $src "$out\assets\$item" -Recurse -Force }
 }
+New-Item -ItemType Directory -Force "$out\assets\checklists" | Out-Null
+if (Test-Path (Join-Path $proj 'checklists\README.txt')) {
+  Copy-Item (Join-Path $proj 'checklists\README.txt') "$out\assets\checklists\README.txt" -Force
+}
+[IO.File]::WriteAllText("$out\assets\checklists\index.json", "[]`r`n", (New-Object Text.UTF8Encoding($false)))
 Copy-Item (Join-Path $proj 'icons\icon-192.png') "$out\res\mipmap-xxhdpi\ic_launcher.png"
 
 # 2. Resources + manifest -> base.apk
