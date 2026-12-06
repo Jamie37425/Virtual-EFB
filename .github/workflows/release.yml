@@ -43,6 +43,11 @@ jobs:
           [IO.File]::WriteAllBytes("android\efb.keystore", [Convert]::FromBase64String($env:EFB_KEYSTORE_B64))
           Write-Host "Restored permanent android\efb.keystore from GitHub Secrets."
 
+      - name: Build EFB.apk
+        shell: pwsh
+        run: |
+          powershell -ExecutionPolicy Bypass -File android\build.ps1
+
       - name: Build OTA bundle (ota-manifest.json + efb-web-bundle.zip)
         shell: pwsh
         run: |
@@ -53,11 +58,6 @@ jobs:
           } else {
             powershell -ExecutionPolicy Bypass -File tools\make-ota-bundle.ps1 -Notes "Virtual EFB manual build"
           }
-
-      - name: Build EFB.apk
-        shell: pwsh
-        run: |
-          powershell -ExecutionPolicy Bypass -File android\build.ps1
 
       - name: Build version-free Virtual-EFB.zip
         shell: pwsh

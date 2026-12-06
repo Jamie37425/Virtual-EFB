@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.5.6",
+    "date": "2026-12-06",
+    "changes": [
+      "Fixed mobile top bar wrapping onto a 3rd row and cutting off the top of open apps when multiple apps are running; running app tabs now scroll cleanly on one row while reload/external/close stay pinned",
+      "PC Companion Server OTA updates (↑ UPDATE) now also download and SHA-256 verify the latest EFB.apk into your Virtual-EFB folder automatically"
+    ]
+  },
+  {
     "version": "2.5.5",
     "date": "2026-12-06",
     "changes": [

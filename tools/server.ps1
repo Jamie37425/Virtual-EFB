@@ -466,6 +466,29 @@ function Apply-OtaZip([string]$bundleUrl, [string]$expectedSha) {
   }
 }
 
+function Update-LocalApk([string]$apkUrl, [string]$expectedSha) {
+  if ([string]::IsNullOrWhiteSpace($apkUrl)) { return $false }
+  $apkBytes = Download-RemoteBytes $apkUrl
+  if ($apkBytes.Length -lt 4 -or $apkBytes[0] -ne 0x50 -or $apkBytes[1] -ne 0x4B -or $apkBytes[2] -ne 0x03 -or $apkBytes[3] -ne 0x04) {
+    throw 'Downloaded file is not a valid APK'
+  }
+  if (-not [string]::IsNullOrWhiteSpace($expectedSha)) {
+    $actualSha = Compute-Sha256Hex $apkBytes
+    if ($actualSha -ine $expectedSha.Trim()) {
+      throw 'APK SHA-256 mismatch'
+    }
+  }
+  $dst = Join-Path $rootDir 'EFB.apk'
+  $tmp = Join-Path $rootDir 'EFB.apk.tmp'
+  [IO.File]::WriteAllBytes($tmp, $apkBytes)
+  try {
+    [IO.File]::Copy($tmp, $dst, $true)
+  } finally {
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+  }
+  return $true
+}
+
 # Run legacy folder migration & checklist sync BEFORE listener binding so re-clicking Start-EFB.bat while running still imports new PDFs
 $migratedFrom = Import-LegacySiblingData
 Sync-ChecklistFolder
@@ -719,6 +742,10 @@ try {
           $upd = (Compare-Semver ([string]$m.version) $localVer) -gt 0
           $bFile = if ($m.bundleFile) { [string]$m.bundleFile } else { 'efb-web-bundle.zip' }
           $bundleUrl = if ($bFile -match '^https?://') { $bFile } else { "$manifestBase/$($bFile.TrimStart('/'))" }
+          $aFile = if ($m.PSObject.Properties['apkFile'] -and $m.apkFile) { [string]$m.apkFile } else { '' }
+          $apkUrl = if (-not $aFile) { '' } elseif ($aFile -match '^https?://') { $aFile } else { "$manifestBase/$($aFile.TrimStart('/'))" }
+          $apkSize = if ($m.PSObject.Properties['apkSize'] -and $m.apkSize) { [long]$m.apkSize } else { 0L }
+          $apkSha = if ($m.PSObject.Properties['apkSha256'] -and $m.apkSha256) { ([string]$m.apkSha256).ToLowerInvariant() } else { '' }
           $respObj = [ordered]@{
             ok               = $true
             currentVersion   = $localVer
@@ -731,6 +758,9 @@ try {
             bundleUrl        = $bundleUrl
             bundleSize       = [long]($m.bundleSize)
             bundleSha256     = ([string]$m.bundleSha256).ToLowerInvariant()
+            apkUrl           = $apkUrl
+            apkSize          = $apkSize
+            apkSha256        = $apkSha
           }
           Send-Json $stream 200 'OK' (ConvertTo-Json $respObj -Compress)
         } catch {
@@ -747,8 +777,14 @@ try {
             continue
           }
           $cnt = Apply-OtaZip ([string]$reqObj.bundleUrl) ([string]$reqObj.sha256).Trim().ToLowerInvariant()
+          $apkUpdated = $false
+          if ($reqObj.PSObject.Properties['apkUrl'] -and $reqObj.apkUrl) {
+            $apkSha = if ($reqObj.PSObject.Properties['apkSha256'] -and $reqObj.apkSha256) { [string]$reqObj.apkSha256 } else { '' }
+            try { $apkUpdated = Update-LocalApk ([string]$reqObj.apkUrl) $apkSha } catch { $apkUpdated = $false }
+          }
           $newVer = Get-LocalWebVersion
-          Send-Json $stream 200 'OK' "{`"ok`":true,`"version`":`"$(Json-Esc $newVer)`",`"filesUpdated`":$cnt}"
+          $apkFlag = if ($apkUpdated) { 'true' } else { 'false' }
+          Send-Json $stream 200 'OK' "{`"ok`":true,`"version`":`"$(Json-Esc $newVer)`",`"filesUpdated`":$cnt,`"apkUpdated`":$apkFlag}"
         } catch {
           Send-Json $stream 500 'Internal Server Error' "{`"ok`":false,`"error`":`"$(Json-Esc $_.Exception.Message)`"}"
         }

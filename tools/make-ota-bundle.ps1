@@ -102,6 +102,12 @@ $manifest = [ordered]@{
   bundleSize       = [long]$zipInfo.Length
   bundleSha256     = $hash
 }
+$apkPath = Join-Path $proj 'EFB.apk'
+if (Test-Path $apkPath -PathType Leaf) {
+  $manifest.apkFile   = 'EFB.apk'
+  $manifest.apkSize   = [long](Get-Item $apkPath).Length
+  $manifest.apkSha256 = (Get-FileHash -Algorithm SHA256 $apkPath).Hash.ToLowerInvariant()
+}
 
 $json = $manifest | ConvertTo-Json -Depth 4
 [IO.File]::WriteAllText($manifestPath, $json, (New-Object Text.UTF8Encoding($false)))

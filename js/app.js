@@ -8,7 +8,7 @@
 (() => {
   'use strict';
 
-  const VERSION = '2.5.5';
+  const VERSION = '2.5.6';
   const NATIVE = !!window.EFBNative;   // true when running inside the EFB Android app
   const DEFAULT_OTA_URL = 'https://github.com/Jamie37425/Virtual-EFB/releases/latest/download';
   const DEFAULT_STAMP = 1794585000000;
@@ -663,6 +663,28 @@
     if (app.type === 'url' && isCrossOrigin(app.url) && !app.embedOk) showHint(app);
   }
 
+  let lastNativeBarPx = 0;
+  function syncStatusBarHeight() {
+    const sb = $('statusbar');
+    if (!sb) return;
+    const h = Math.ceil(sb.getBoundingClientRect().bottom);
+    if (h > 0) document.documentElement.style.setProperty('--sb-actual-h', h + 'px');
+    if (NATIVE && activeId) {
+      const r = running.get(activeId);
+      if (r && r.native) {
+        const barPx = Math.round(sb.getBoundingClientRect().bottom * window.devicePixelRatio);
+        if (barPx > 0 && barPx !== lastNativeBarPx) {
+          lastNativeBarPx = barPx;
+          window.EFBNative.openApp(activeId, r.url, barPx);
+        }
+      }
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined' && $('statusbar')) {
+    new ResizeObserver(syncStatusBarHeight).observe($('statusbar'));
+  }
+  window.addEventListener('resize', syncStatusBarHeight);
+
   function activate(id) {
     const app = findApp(id);
     if (!app || !running.has(id)) return;
@@ -673,17 +695,19 @@
     $('appview').hidden = false;
     $('sbAppControls').hidden = false;
     running.forEach((r, key) => { if (r.iframe) r.iframe.classList.toggle('active', key === id); });
+    renderRunningTabs();
+    syncStatusBarHeight();
     if (NATIVE) {
       const r = running.get(id);
       if (r.native) {
         const barPx = Math.round($('statusbar').getBoundingClientRect().bottom * window.devicePixelRatio);
+        lastNativeBarPx = barPx;
         window.EFBNative.openApp(id, r.url, barPx);
       } else {
         window.EFBNative.hideApps();
         window.EFBNative.setOrb(true);
       }
     }
-    renderRunningTabs();
     if ($('embedHint').dataset.app !== id) hideHint();
     renderDock();
   }
@@ -724,6 +748,7 @@
     if (NATIVE) window.EFBNative.hideApps();
     renderDock();
     renderGrid();
+    syncStatusBarHeight();
   }
   window.efbGoHome = goHome;
 
@@ -1413,13 +1438,19 @@
       const r = await fetch('api/ota/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bundleUrl: pendingOta.bundleUrl, sha256: pendingOta.bundleSha256 }),
+        body: JSON.stringify({
+          bundleUrl: pendingOta.bundleUrl,
+          sha256: pendingOta.bundleSha256,
+          apkUrl: pendingOta.apkUrl || '',
+          apkSha256: pendingOta.apkSha256 || '',
+        }),
       });
       const res = await r.json();
       if (!r.ok || !res.ok) throw new Error(res.error || `HTTP ${r.status}`);
       if (statusEl) {
         statusEl.style.color = 'var(--green)';
-        statusEl.textContent = `Updated to v${res.version} (${res.filesUpdated} files). Reloading...`;
+        const apkNote = res.apkUpdated ? ' + EFB.apk' : '';
+        statusEl.textContent = `Updated to v${res.version} (${res.filesUpdated} files${apkNote}). Reloading...`;
       }
       toast(`Updated to v${res.version} — reloading...`);
       setTimeout(() => location.reload(), 900);
@@ -1983,6 +2014,7 @@
   applyWake();
   renderGrid();
   renderDock();
+  syncStatusBarHeight();
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.getRegistrations().then((regs) => {
